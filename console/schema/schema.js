@@ -178,6 +178,8 @@ export function checkSchema(schema) {
     if ('group' in t && !['content', 'design'].includes(t.group)) errors.push(`types.${n}: group is content or design`)
     // Sections: headings the editor folds a type's top-level fields under,
     // closed until opened. Editor only; the document's data stays flat.
+    // Field tabs (a listing's Etsy, eBay, Site, All): a tab with no fields shows every field.
+    if ('tabs' in t && !(Array.isArray(t.tabs) && t.tabs.every((x) => x?.label && (x.fields === undefined || (Array.isArray(x.fields) && x.fields.every((f) => (t.fields ?? []).some((g) => g.name === f))))))) errors.push(`types.${n}.tabs: each needs a label, and fields (if any) naming this type's fields`)
     if ('sections' in t && !(Array.isArray(t.sections) && t.sections.every((x) => x?.label && Array.isArray(x.fields) && x.fields.every((f) => (t.fields ?? []).some((g) => g.name === f))))) errors.push(`types.${n}.sections: each needs a label and fields naming this type's fields`)
     // Overrides: a list field whose rows are named by the element they change.
     if ('overrides' in t && (t.fields ?? []).find((f) => f.name === t.overrides)?.kind !== 'list') errors.push(`types.${n}.overrides: names a list field`)

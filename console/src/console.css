@@ -855,3 +855,8 @@ html.eotm-side-docked body { margin-left: var(--eotm-side, 0px); }
 .eotm-chip-x { padding: 3px 9px 3px 4px; opacity: .7; }
 .eotm-chip-x:hover, .eotm-chip-x:focus-visible { opacity: 1; }
 .eotm-chip-edit { border: 0; background: transparent; font: inherit; width: 14ch; padding: 3px 4px 3px 10px; }
+
+/* A document type's field tabs (schema `tabs`): Etsy, eBay, Site, All. */
+.eotm-views { display: flex; gap: 0; margin: 4px 0 10px; border-bottom: 1px solid var(--eotm-line); }
+.eotm-view-tab { flex: 1 1 0; min-height: 36px; background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; opacity: .75; }
+.eotm-view-tab.is-on { border-bottom-color: currentColor; font-weight: 600; opacity: 1; }

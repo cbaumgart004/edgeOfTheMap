@@ -1252,6 +1252,8 @@
       "plural": "Listings",
       "titleField": "title",
       "slugFrom": "title",
+      "tabs": [ { "label": "Etsy", "fields": ["title", "description", "photos", "etsyListingId", "section", "etsyCategory", "tags", "materials", "whoMade", "whenMade", "isSupply", "package", "variationName", "variations", "etsy"] }, { "label": "eBay", "fields": ["title", "description", "photos", "ebayItemId", "ebayCategoryId", "condition", "conditionNote", "package", "variationName", "variations", "ebay"] }, { "label": "Site", "fields": ["listingNumber", "title", "description", "photos", "channels", "section", "tags", "variationName", "variations"] }, { "label": "All" } ],
+      "sections": [ { "label": "Title and description", "fields": ["title", "description"] }, { "label": "Photos", "fields": ["photos"] }, { "label": "Where it sells and its IDs", "fields": ["channels", "listingNumber", "etsyListingId", "ebayItemId"] }, { "label": "Categories and tags", "fields": ["section", "etsyCategory", "ebayCategoryId", "tags", "materials"] }, { "label": "Condition and details", "fields": ["condition", "conditionNote", "whoMade", "whenMade", "isSupply"] }, { "label": "Package and shipping", "fields": ["package"] }, { "label": "Variations and stock", "fields": ["variationName", "variations"] }, { "label": "Etsy and eBay wording", "fields": ["etsy", "ebay"] } ],
       "release": { "push": { "url": "/api/marketplace/listings/{id}/push", "targets": [ { "key": "etsy", "label": "Etsy", "field": "etsyListingId" }, { "key": "ebay", "label": "eBay", "field": "ebayItemId" } ] } },
       "manage": {
         "groupBy": ["section", "etsyCategory"],

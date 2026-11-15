@@ -1226,16 +1226,31 @@ function Editor({ schema, store, bridge, id, ctxBase, notify, onState, onGone, o
     return () => { if (editorApi.current?.id === d.id) editorApi.current = null }
   }, [loaded]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A type with schema `tabs` (a listing: Etsy, eBay, Site, All) shows one
+  // tab's fields at a time; each document keeps its own tab. A tab
+  // with no `fields` shows every field.
+  const [viewBy, setViewBy] = useState({})
+  const view = viewBy[id] ?? null
+  const shownFocus = useRef(null)
+
   // A click on the page names a field: bring it into view in the pane and mark
   // it for a moment, once the section holding it has opened. Nothing in the
-  // pane takes focus, so typing on the page carries on.
+  // pane takes focus, so typing on the page carries on. A field the open tab
+  // hides switches the pane to the all-fields tab first.
   useEffect(() => {
     if (!loaded || !focusField) return undefined
+    const key = `${id}|${focus}|${focusField}|${focusAt}`
+    if (shownFocus.current === key) return undefined
     const t = setTimeout(() => {
       const root = document.querySelector('.eotm-root')
       const scope = (focus && root?.querySelector(`[data-eotm-item="${focus}"]`)) || root
       const hit = scope?.querySelector(`[data-eotm-field="${focusField}"]`)
-      if (!hit) return
+      if (!hit) {
+        const all = schema.types[doc?.type]?.tabs?.find((v) => !v.fields)
+        if (all && view !== all.label) setViewBy((m) => ({ ...m, [id]: all.label }))
+        return
+      }
+      shownFocus.current = key
       // A folded group holding it unfolds.
       for (let d = hit.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true
       hit.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
@@ -1243,7 +1258,7 @@ function Editor({ schema, store, bridge, id, ctxBase, notify, onState, onGone, o
       setTimeout(() => hit.classList.remove('is-picked'), 1600)
     }, 160)
     return () => clearTimeout(t)
-  }, [loaded, focusField, focusAt]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loaded, focusField, focusAt, view]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (fn, okMsg) => {
     clearTimeout(timer.current)
@@ -1359,18 +1374,36 @@ function Editor({ schema, store, bridge, id, ctxBase, notify, onState, onGone, o
           </details>
           <FieldList fields={type.fields.filter((f) => f.kind === 'blocks')} value={doc.data} onChange={change} ctx={ctx} at={`types.${doc.type}`} />
         </>
-      ) : type.sections?.length ? (
-        // A long settings form: each heading folds its fields, all closed, so
-        // the list is one screen of headings (schema `sections`; data stays flat).
-        [...type.sections, { label: 'More', fields: type.fields.map((f) => f.name).filter((n) => !type.sections.some((x) => x.fields.includes(n))) }]
-          .filter((x) => x.fields.length)
-          .map((x) => (
-            <details key={x.label} className="eotm-group is-fold eotm-section-fold">
-              <summary>{x.label}</summary>
-              <FieldList fields={type.fields.filter((f) => x.fields.includes(f.name))} value={doc.data} onChange={change} ctx={ctx} at={`types.${doc.type}`} />
-            </details>
-          ))
-      ) : <FieldList fields={type.fields} value={doc.data} onChange={change} ctx={ctx} at={`types.${doc.type}`} />}
+      ) : type.sections?.length || type.tabs?.length ? (() => {
+        const tab = type.tabs?.find((v) => v.label === view) ?? type.tabs?.find((v) => !v.fields) ?? type.tabs?.[0]
+        return (
+          <>
+            {type.tabs?.length > 0 && (
+              <div className="eotm-views" role="tablist" aria-label={`${type.label} fields for`}>
+                {type.tabs.map((v) => (
+                  <button key={v.label} type="button" role="tab" aria-selected={v === tab} className={`eotm-view-tab${v === tab ? ' is-on' : ''}`}
+                    onClick={() => setViewBy((m) => ({ ...m, [id]: v.label }))}>{v.label}</button>
+                ))}
+              </div>
+            )}
+            {tab?.fields ? (
+              // One Marketplace's (or the site's) fields, open: the tab is what narrows it.
+              <FieldList fields={type.fields.filter((f) => tab.fields.includes(f.name)).map((f) => (f.collapsible ? { ...f, open: true } : f))} value={doc.data} onChange={change} ctx={ctx} at={`types.${doc.type}`} />
+            ) : type.sections?.length ? (
+              // Every field: each heading folds its fields, all closed, so the
+              // list is one screen of headings (schema `sections`; data stays flat).
+              [...type.sections, { label: 'More', fields: type.fields.map((f) => f.name).filter((n) => !type.sections.some((x) => x.fields.includes(n))) }]
+                .filter((x) => x.fields.length)
+                .map((x) => (
+                  <details key={x.label} className="eotm-group is-fold eotm-section-fold">
+                    <summary>{x.label}</summary>
+                    <FieldList fields={type.fields.filter((f) => x.fields.includes(f.name))} value={doc.data} onChange={change} ctx={ctx} at={`types.${doc.type}`} />
+                  </details>
+                ))
+            ) : <FieldList fields={type.fields} value={doc.data} onChange={change} ctx={ctx} at={`types.${doc.type}`} />}
+          </>
+        )
+      })() : <FieldList fields={type.fields} value={doc.data} onChange={change} ctx={ctx} at={`types.${doc.type}`} />}
       {/* The document's own elements (a library entry's), added in Arrange. */}
       {!only && doc.data?._elements?.length > 0 && (
         <Elements value={doc.data._elements} onChange={(els) => change({ ...doc.data, _elements: els })} ctx={ctx} path="_elements" />
