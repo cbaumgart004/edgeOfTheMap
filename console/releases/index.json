@@ -353,5 +353,10 @@
     "version": "1.41.0",
     "integrity": "sha384-lKnvU2oS+gHn9+TG+oTIvKNyRcxju35Me8RFYGEn9p8bBwLv1K3hFnENZXMuMUIs",
     "releasedAt": "2026-11-15"
+  },
+  {
+    "version": "1.42.0",
+    "integrity": "sha384-TED04foa/v/CXKI8IkQMBvvqkX3uU3s6pQbMiUHeSBVvWaXYUT6whBLEJafNmPbt",
+    "releasedAt": "2026-11-15"
   }
 ]
