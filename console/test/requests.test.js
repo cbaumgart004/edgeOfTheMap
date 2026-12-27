@@ -7,14 +7,18 @@ function fakeControl({ operators = [{ user_id: 'op-1', email: 'op@example.com' }
   const comments = []
   const subs = new Map()
   const settings = new Map()
+  const kept = []
   return {
-    requests, comments, subs, settings,
+    kept, requests, comments, subs, settings,
     async query(sql, p = []) {
       if (sql.startsWith('INSERT INTO change_requests')) {
         const r = { id: `00000000-0000-4000-8000-00000000000${requests.length + 1}`, site_id: p[0], user_id: p[1], email: p[2], page: p[3], body: p[4], status: 'new', created_at: 'now' }
         requests.push(r)
         return { rows: [r] }
       }
+      if (sql.startsWith('INSERT INTO notifications')) { for (const user_id of p[0]) kept.push({ user_id, kind: p[1], title: p[2], body: p[3], url: p[4] }); return { rows: [] } }
+      if (sql.startsWith('DELETE FROM notifications')) return { rowCount: 0 }
+      if (sql.includes('FROM notifications')) return { rows: kept.filter((n) => n.user_id === p[0]) }
       if (sql.startsWith('SELECT o.user_id')) return { rows: operators }
       if (sql.startsWith('SELECT endpoint, keys FROM push_subscriptions WHERE user_id = ANY')) return { rows: [...subs.values()].filter((s) => p[0].includes(s.user_id)) }
       if (sql.startsWith('SELECT endpoint, keys FROM push_subscriptions WHERE user_id =')) return { rows: [...subs.values()].filter((s) => s.user_id === p[0]) }
@@ -93,6 +97,27 @@ describe('change requests', () => {
     expect(mail).toEqual([expect.objectContaining({ to: 'op@example.com', subject: 'New ticket: StoryShaped Studios' })])
     expect(mail[0].text).toMatch(/whitney@example.com \(on \/library\):\n\nMake the footer bigger/)
     expect(pushes).toEqual([expect.objectContaining({ endpoint: SUB.endpoint, title: 'New ticket: StoryShaped Studios', url: `https://admin.theedgeofthemap.com/?manage#ticket-${control.requests[0].id}` })])
+  })
+
+  it('keeps what each person was told, for that person only, and not a test', async () => {
+    const { requests } = setup({ operators: [{ user_id: 'op-1', email: 'op@example.com' }, { user_id: 'op-2', email: null }] })
+    await requests.subscribe({ id: 'op-1' }, SUB)
+    const { id } = await requests.submit(SITE, USER, { body: 'Bigger footer' })
+    await requests.comment(id, { body: 'Done.', notify: true }, { id: 'op-1', email: 'op@example.com' })
+    await requests.test({ id: 'op-1' }, 'ticket')
+    const titles = async (user) => (await requests.notifications({ id: user })).map((n) => `${n.kind}: ${n.title}`)
+    expect(await titles('op-1')).toEqual(['ticket: New ticket: StoryShaped Studios'])
+    expect(await titles('op-2')).toEqual(['ticket: New ticket: StoryShaped Studios'])
+    expect(await titles(USER.id)).toEqual(['ticket: Reply to your request (StoryShaped Studios)'])
+  })
+
+  it('still notifies when the history cannot be written', async () => {
+    const { control, mail, pushes, requests } = setup()
+    await requests.subscribe({ id: 'op-1' }, SUB)
+    const query = control.query
+    control.query = async (sql, p) => { if (sql.includes('notifications')) throw new Error('no such table'); return query(sql, p) }
+    await requests.submit(SITE, USER, { body: 'Bigger footer' })
+    expect([mail.length, pushes.length]).toEqual([1, 1])
   })
 
   it('refuses an empty request and drops a page that is not a site path', async () => {

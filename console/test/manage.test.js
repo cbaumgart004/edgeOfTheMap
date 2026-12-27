@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { createHandler } from '../api/handler.js'
 
 // A control project that understands only what manage.js sends.
-function world({ operator = true } = {}) {
+function world({ operator = true, heartbeat } = {}) {
   const logins = [{ id: 'op-1', email: 'op@eotm.example', name: 'Op' }]
   const members = []
   const mustChange = []
@@ -13,6 +13,7 @@ function world({ operator = true } = {}) {
     async query(sql, p = []) {
       if (sql.startsWith('SELECT 1 FROM operators')) return { rows: operator && p[0] === 'op-1' ? [{}] : [] }
       if (sql.includes('FROM neon_auth."user" WHERE lower(email)')) return { rows: logins.filter((l) => l.email === p[0]) }
+      if (sql.includes('FROM notifications')) return { rows: p[0] === 'op-1' ? [{ id: 'n-1', kind: 'home', title: 'Home network: back' }] : [] }
       if (sql.startsWith('SELECT id FROM sites')) return { rows: sites.filter((s) => s.slug === p[0]) }
       if (sql.startsWith('INSERT INTO password_change_required')) { mustChange.push(p[0]); return { rows: [] } }
       if (sql.startsWith('INSERT INTO site_members')) { members.push({ site_id: p[0], user_id: p[1], role: p[2] }); return { rows: [] } }
@@ -36,7 +37,7 @@ function world({ operator = true } = {}) {
   }
   const created = []
   const handle = createHandler({
-    control, siteDb: async () => null, presign: async () => '', sanitize: () => (t, d) => d,
+    control, heartbeat, siteDb: async () => null, presign: async () => '', sanitize: () => (t, d) => d,
     verifyToken: async (t) => t === 'op' ? { id: 'op-1', email: 'op@eotm.example' }
       : t === 'editor' ? { id: 'op-1', email: 'op@eotm.example', site: 'storyshaped' } : Promise.reject(new Error('bad')),
     releases: async () => [{ version: '0.1.1', integrity: 'sha384-old' }, { version: '0.1.2', integrity: 'sha384-new' }],
@@ -54,6 +55,14 @@ describe('management page API', () => {
     expect((await world({ operator: false }).call('GET', '/api/manage')).status).toBe(403)
     expect((await world().call('GET', '/api/manage', { token: 'editor' })).status).toBe(403)
     expect((await world().call('GET', '/api/manage', { token: null })).status).toBe(401)
+  })
+
+  it('lists the notifications this operator was sent, with the home network state when it can be read', async () => {
+    const read = async (heartbeat) => (await world({ heartbeat }).call('GET', '/api/manage/notifications')).json
+    expect(await read(undefined)).toEqual({ notifications: [expect.objectContaining({ id: 'n-1' })], home: null })
+    expect((await read({ status: async () => ({ down: true, lastHeard: 5 }) })).home).toEqual({ down: true, lastHeard: 5 })
+    expect(await read({ status: async () => { throw new Error('S3 is away') } })).toMatchObject({ notifications: [{ id: 'n-1' }], home: null })
+    expect((await world({ operator: false }).call('GET', '/api/manage/notifications')).status).toBe(403)
   })
 
   it('creates a login with a temporary password and gives it a site', async () => {

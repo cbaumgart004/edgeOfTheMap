@@ -101,6 +101,16 @@ describe('home network heartbeat', () => {
     expect(s.pushes).toHaveLength(1)
   })
 
+  it('says whether the network is answering now', async () => {
+    const s = setup()
+    expect(await s.hb.status()).toBeNull()
+    await s.beat({})
+    s.wait(DOWN_AFTER)
+    expect(await s.hb.status()).toEqual({ down: false, lastHeard: START })
+    s.wait(1)
+    expect(await s.hb.status()).toEqual({ down: true, lastHeard: START })
+  })
+
   it('still counts a heartbeat whose summary is no use', async () => {
     const s = setup()
     for (const summary of ['x', {}, { part: 7 }, { part: ' \n ' }]) await s.beat({ summary })
@@ -121,10 +131,11 @@ describe('the heartbeat route', () => {
 })
 
 describe('alertOperator', () => {
-  function control(subs) {
+  function control(subs, kept = []) {
     return { query: async (sql, p) => {
       if (sql.includes('FROM operators o JOIN')) return { rows: p[0] === 'chris@example.com' ? [{ user_id: 'op-1' }] : [] }
       if (sql.startsWith('SELECT endpoint, keys FROM push_subscriptions WHERE user_id =')) return { rows: subs.filter((x) => x.user_id === p[0]) }
+      if (sql.startsWith('INSERT INTO notifications')) { kept.push([p[0], p[1], p[2]]); return {} }
       if (sql.startsWith('SELECT value')) return { rows: [{ value: { publicKey: 'p', privateKey: 'k' } }] }
       if (sql.startsWith('DELETE')) return { rowCount: 1 }
       throw new Error(`unexpected SQL: ${sql}`)
@@ -134,10 +145,19 @@ describe('alertOperator', () => {
 
   it('pushes to that operator only, as urgent', async () => {
     const sent = []
-    const r = createRequests({ control: control([{ endpoint: 'mine', user_id: 'op-1' }, { endpoint: 'other', user_id: 'op-2' }]),
+    const kept = []
+    const r = createRequests({ control: control([{ endpoint: 'mine', user_id: 'op-1' }, { endpoint: 'other', user_id: 'op-2' }], kept),
       sendPush: async (sub, payload, vapid, options) => { sent.push([sub.endpoint, options]) }, sendEmail: async () => { throw new Error('no email needed') } })
     expect(await r.alertOperator('Chris@example.com ', message)).toBe(true)
     expect(sent).toEqual([['mine', { urgency: 'high' }]])
+    expect(kept).toEqual([[['op-1'], 'home', 'T']])
+  })
+
+  it('keeps nothing when nobody was reached, so a retry is not listed twice', async () => {
+    const kept = []
+    const r = createRequests({ control: control([], kept) })
+    expect(await r.alertOperator('chris@example.com', message)).toBe(false)
+    expect(kept).toEqual([])
   })
 
   it('emails when no browser takes the push, and refuses an address that is no operator', async () => {

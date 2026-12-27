@@ -91,7 +91,7 @@ function parseBody(event) {
 //   sanitize(schema): (type, data) => data
 //   sendEmail({ to, subject, text }), sendPush(sub, payload, vapid), generateVapid()   see requests.js
 //   monitors: { list, connect, disconnect }, see monitors.js
-//   heartbeat: { beat(authorization, body) }           optional: see heartbeat.js
+//   heartbeat: { beat(authorization, body), status() }         optional: see heartbeat.js
 //   published: { read(slug), write(slug, snapshot) }   optional: where published.js keeps
 //                                                     each site's snapshot (lambda.js: S3).
 //                                                     Without it, public reads query Neon.

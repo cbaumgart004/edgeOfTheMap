@@ -275,7 +275,7 @@ function keepManage(part, value) {
 }
 const forgetManage = () => { try { localStorage.removeItem(MANAGE_CACHE) } catch { /* private mode */ } }
 function fetchManage() {
-  const parts = { overview: api('GET', '/api/manage'), requests: api('GET', '/api/manage/requests'), monitors: api('GET', '/api/manage/monitors') }
+  const parts = { overview: api('GET', '/api/manage'), requests: api('GET', '/api/manage/requests'), monitors: api('GET', '/api/manage/monitors'), notices: api('GET', '/api/manage/notifications') }
   for (const [name, p] of Object.entries(parts)) p.then((v) => keepManage(name, v), () => {})
   return parts
 }
@@ -284,7 +284,7 @@ function showKeptManage(email) {
   const c = keptManage(email)
   if (!c) return
   const settled = (v) => (v === undefined ? Promise.reject(new Error('Loading…')) : Promise.resolve(v))
-  loadManage({ quiet: true, parts: { overview: settled(c.overview), requests: settled(c.requests), monitors: settled(c.monitors) } })
+  loadManage({ quiet: true, parts: { overview: settled(c.overview), requests: settled(c.requests), monitors: settled(c.monitors), notices: settled(c.notices) } })
     .then(() => { if (!manageLoaded) say('Refreshing…') })
     .catch(() => {})
 }
@@ -371,10 +371,76 @@ async function loadManage({ quiet = false, parts: given = null } = {}) {
     $('#m-requests').innerHTML = `<li class="empty">Tickets could not load: ${esc(err.message)}</li>`
   }
   loadMonitors(parts.monitors)
+  loadNotices(parts.notices)
   pushStatus().catch(() => {})
   if (!given) manageLoaded = true
   if (!new URLSearchParams(location.search).has('manage')) history.replaceState({}, '', '/?manage')
 }
+
+// Everything this login was told by push or email (api/requests.js), and
+// whether the home network is answering now (api/heartbeat.js).
+const NOTICES_SHOWN = 10
+let notices = []
+let noticeView = 'all'
+let noticesAll = false
+async function loadNotices(pending) {
+  try {
+    const r = await pending
+    notices = r.notifications
+    const home = r.home && (r.home.down
+      ? `<span class="is-down">home network silent since ${esc(when(r.home.lastHeard))}</span>`
+      : `home network answering, last heard ${esc(when(r.home.lastHeard))}`)
+    $('#n-count').innerHTML = [notices.length ? `${notices.length} kept` : 'none yet', home].filter(Boolean).join(' · ')
+    renderNotices()
+  } catch (err) {
+    $('#n-count').textContent = ''
+    $('#n-list').innerHTML = `<li class="empty">Notifications could not load: ${esc(err.message)}</li>`
+  }
+  if (location.hash === '#notifications' && !noticesAsked) openNotices()
+}
+// A home network notification opens /?manage#notifications: once per tap, so a
+// later save, which draws the page again, does not scroll back here.
+let noticesAsked = false
+function openNotices() {
+  noticesAsked = true
+  $('#notifications').open = true
+  $('#notifications').scrollIntoView({ block: 'start' })
+}
+// Tapped while this page was already open: only the hash changes.
+window.addEventListener('hashchange', () => {
+  if (location.hash !== '#notifications') return
+  openNotices()
+  loadNotices(api('GET', '/api/manage/notifications'))
+})
+function renderNotices() {
+  const list = notices.filter((n) => noticeView === 'all' || n.kind === noticeView)
+  const shown = noticesAll ? list : list.slice(0, NOTICES_SHOWN)
+  $('#n-list').innerHTML = shown.map((n) => {
+    const ticket = /#(ticket-[\w-]+)$/.exec(n.url ?? '')?.[1]
+    return `<li><strong>${esc(n.title)}</strong> <span class="meta">${esc(when(n.created_at))}</span><p>${esc(n.body)}</p>${
+      ticket ? `<button type="button" class="link" data-open-ticket="${esc(ticket)}">Open the ticket</button>` : ''}</li>`
+  }).join('') || '<li class="empty">Nothing here yet. Notifications are kept for 180 days from when they are sent.</li>'
+  $('#n-more').hidden = shown.length === list.length
+  $('#n-more').textContent = `Show ${list.length - shown.length} older`
+}
+for (const b of document.querySelectorAll('[data-notices]')) {
+  b.addEventListener('click', () => {
+    noticeView = b.dataset.notices
+    noticesAll = false
+    for (const o of document.querySelectorAll('[data-notices]')) o.setAttribute('aria-pressed', String(o === b))
+    renderNotices()
+  })
+}
+$('#n-more').addEventListener('click', () => { noticesAll = true; renderNotices() })
+$('#n-list').addEventListener('click', (e) => {
+  const id = e.target.dataset?.openTicket
+  if (!id) return
+  const isClosed = tickets.find((t) => `ticket-${t.id}` === id)?.status === 'closed'
+  location.hash = id
+  // The tab that holds it; drawing the list brings it into view.
+  document.querySelector(`[data-tickets="${isClosed ? 'closed' : 'open'}"]`).click()
+  if (!document.getElementById(id)) say('That ticket is no longer listed.')
+})
 
 // Tickets (api/requests.js), worked like Azure DevOps items: a state, an
 // operator assigned, and a thread whose comments can tell the requester.
@@ -976,7 +1042,7 @@ async function pushStatus() {
   $('#push-on').textContent = sub ? 'Turn off notifications on this device' : 'Turn on notifications on this device'
   $('#push-test').hidden = !sub
   $('#push-test-ticket').hidden = !sub
-  $('#push-note').textContent = sub ? 'This device is told about every new ticket.' : ''
+  $('#push-note').textContent = sub ? 'This device is told about new tickets, and about your home network if its alerts are set to this login.' : ''
 }
 
 $('#push-on').addEventListener('click', run(async () => {

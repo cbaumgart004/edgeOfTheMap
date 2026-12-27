@@ -7,6 +7,7 @@
 //   siteSchema(slug): the schema shipped in this package (schema/sites/<slug>.json)
 //   requests: api/requests.js (tickets and this operator's push subscriptions)
 //   monitors: api/monitors.js, the UptimeRobot monitors and their key
+//   heartbeat: api/heartbeat.js, whether the home network is answering (optional)
 //   logs({ hours, errorsOnly }): api/logs.js, this API's own CloudWatch log (absent outside Lambda)
 //   usage: api/usage.js, traffic and cost with the alert thresholds (absent outside Lambda)
 
@@ -262,6 +263,14 @@ export function createManage(deps, { onSiteChange }) {
     const req = rest.match(/^\/requests\/([0-9a-f-]{36})(\/comments)?$/i)
     if (method === 'PUT' && req && !req[2]) { await deps.requests.update(req[1], body, user); return { ok: true } }
     if (method === 'POST' && req && req[2]) return deps.requests.comment(req[1], body, user)
+    if (method === 'GET' && rest === '/notifications') {
+      // The history still shows when the home network's state cannot be read.
+      const [notifications, home] = await Promise.all([
+        deps.requests.notifications(user),
+        deps.heartbeat?.status().catch((err) => { console.warn('[manage] home network state unreadable:', err.message); return null }) ?? null,
+      ])
+      return { notifications, home }
+    }
     if (method === 'GET' && rest === '/orphans') return orphans()
     if (method === 'POST' && rest === '/orphans/remove') return removeOrphan(body)
     if (method === 'POST' && rest === '/orphans/dismiss') {
