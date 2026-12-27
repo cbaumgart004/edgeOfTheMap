@@ -389,6 +389,23 @@ no login.
   schedule runs as role `eotm-console-scheduler`, allowed `lambda:InvokeFunction` on this function.
   A missing grant shows as "Could not read" beside that figure; the rest still shows.
   **Unverified:** UptimeRobot API v2 against a real key; tested against a fake of its documented shape.
+- **Home network alerts** (`api/heartbeat.js`): homelabserv's logger (netwatch) sends
+  `POST /api/heartbeat` once a minute while its internet works. After three minutes of silence one
+  push says contact was lost; when heartbeats return, one more gives the duration and the likely
+  cause from the logger's summary. Both go to one operator's browsers only, or to their email when no
+  browser takes the push. State is JSON in `PUBLISHED_BUCKET` under `monitor/home-*.json`; Neon is
+  opened only to send an alert. One-time setup, in AWS (us-east-1), after the API is deployed:
+  1. SSM → Parameter Store: `/eotm/home-heartbeat-token`, SecureString, a long random value; the same
+     value goes in the logger's config on homelabserv. A warm container keeps the value it read, so
+     change it together with a deploy.
+  2. SSM → Parameter Store: `/eotm/home-alert-email`, String, the operator login to tell.
+  3. Start the heartbeats and see `monitor/home-beat.json` appear.
+  4. EventBridge Scheduler: a schedule `eotm-home-check`, `rate(1 minute)`, flexible window off,
+     target `eotm-console-api` with `{"eotmHomeCheck": true}`, role `eotm-console-scheduler`.
+
+  No new grant: the role already reads `/eotm/*` and writes `monitor/*`. It adds about 120 API
+  requests an hour, which count towards the usage alert's threshold (500 by default).
+  **Unverified:** the schedule and a real push, until set up.
 - **The campfire on phones:** below 900 px the left scene fills the screen behind the admin card,
   fire centred (`dashboard.html`, `.sigils.is-left`).
 - **Admin page sign-in** reads "Admin Console, Powered by Edge of the Map", since clients sign in

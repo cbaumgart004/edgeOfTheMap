@@ -91,6 +91,7 @@ function parseBody(event) {
 //   sanitize(schema): (type, data) => data
 //   sendEmail({ to, subject, text }), sendPush(sub, payload, vapid), generateVapid()   see requests.js
 //   monitors: { list, connect, disconnect }, see monitors.js
+//   heartbeat: { beat(authorization, body) }           optional: see heartbeat.js
 //   published: { read(slug), write(slug, snapshot) }   optional: where published.js keeps
 //                                                     each site's snapshot (lambda.js: S3).
 //                                                     Without it, public reads query Neon.
@@ -235,6 +236,13 @@ export function createHandler(deps) {
     let headers = {}
 
     try {
+      // homelabserv's heartbeat (heartbeat.js): its own token, never a login,
+      // and answered without touching a database.
+      if (method === 'POST' && path === '/api/heartbeat' && deps.heartbeat) {
+        const sent = event.headers?.authorization ?? event.headers?.Authorization
+        return json(200, await deps.heartbeat.beat(sent, parseBody(event)), { 'cache-control': 'no-store' })
+      }
+
       // The admin home page asks for a password link. Neon Auth answers the same
       // whether or not the email has a login (to stop address probing); the owner
       // asked to be told which, so look it up first, throttled per caller.

@@ -12,8 +12,11 @@
 //                           pasted on the Manage page instead (monitors.js)
 //   PUBLISHED_BUCKET        optional: bucket holding each site's published snapshot at
 //                           published/<slug>.json (published.js). Unset, public reads query Neon.
-//                           Also holds the usage monitor's settings and state under monitor/.
+//                           Also holds the usage monitor's and home alerts' state under monitor/.
 //   NEON_API_KEY_PARAM      optional: SSM name of a Neon API key (usage.js); default /eotm/neon-api-key
+//
+// Home network alerts read two fixed SSM names (heartbeat.js): /eotm/home-heartbeat-token
+// (SecureString) and /eotm/home-alert-email, the operator login that is told.
 //
 // Each site's connection string is the SSM parameter named in sites.connection_param
 // (ADR-0007), so adding a customer needs no redeploy. A connection_param of
@@ -41,6 +44,8 @@ import { register } from './register.js'
 import { createMonitors } from './monitors.js'
 import { createLogs } from './logs.js'
 import { createUsage } from './usage.js'
+import { createHeartbeat } from './heartbeat.js'
+import { createRequests } from './requests.js'
 import { createAuthProxy } from './auth-proxy.js'
 import { sanitizeDocumentData } from '../src/richtext.js'
 
@@ -143,29 +148,32 @@ const sendEmail = notifyFrom
   }))
   : undefined
 
+// JSON kept beside the published snapshots, under monitor/ (usage.js, heartbeat.js).
+const monitorStore = {
+  async read(key) {
+    try {
+      const res = await s3.send(new GetObjectCommand({ Bucket: process.env.PUBLISHED_BUCKET, Key: key }))
+      return JSON.parse(await res.Body.transformToString())
+    } catch (err) {
+      if (err.name === 'NoSuchKey') return null
+      // Without s3:ListBucket, S3 answers a missing key with AccessDenied.
+      // Read as missing so its caller still loads; the first save writes it.
+      if (err.name === 'AccessDenied') {
+        console.warn(`[monitor] ${key}: access denied, read as missing (grant s3:ListBucket on ${process.env.PUBLISHED_BUCKET})`)
+        return null
+      }
+      throw err
+    }
+  },
+  write: (key, value) => s3.send(new PutObjectCommand({
+    Bucket: process.env.PUBLISHED_BUCKET, Key: key, ContentType: 'application/json', Body: JSON.stringify(value),
+  })),
+}
+
 const usage = process.env.AWS_LAMBDA_FUNCTION_NAME && process.env.PUBLISHED_BUCKET
   ? createUsage({
     functionName: process.env.AWS_LAMBDA_FUNCTION_NAME,
-    store: {
-      async read(key) {
-        try {
-          const res = await s3.send(new GetObjectCommand({ Bucket: process.env.PUBLISHED_BUCKET, Key: key }))
-          return JSON.parse(await res.Body.transformToString())
-        } catch (err) {
-          if (err.name === 'NoSuchKey') return null
-          // Without s3:ListBucket, S3 answers a missing key with AccessDenied.
-          // Read as missing so Usage still loads; the first save writes it.
-          if (err.name === 'AccessDenied') {
-            console.warn(`[usage] ${key}: access denied, read as missing (grant s3:ListBucket on ${process.env.PUBLISHED_BUCKET})`)
-            return null
-          }
-          throw err
-        }
-      },
-      write: (key, value) => s3.send(new PutObjectCommand({
-        Bucket: process.env.PUBLISHED_BUCKET, Key: key, ContentType: 'application/json', Body: JSON.stringify(value),
-      })),
-    },
+    store: monitorStore,
     // Hourly sums over the last `hours` complete hours, oldest first, zero-filled.
     async metricSums({ namespace, metric, dimensions, hours }) {
       const end = Math.floor(Date.now() / 3_600_000) * 3_600_000
@@ -221,8 +229,30 @@ const usage = process.env.AWS_LAMBDA_FUNCTION_NAME && process.env.PUBLISHED_BUCK
   })
   : undefined
 
+const control = { query: async (sql, params) => (await poolFor(process.env.CONTROL_DATABASE_PARAM)).query(sql, params) }
+
+const notices = {
+  sendEmail,
+  sendPush: (subscription, payload, vapid, options) => webpush.sendNotification(subscription, payload, {
+    vapidDetails: { subject: 'mailto:keeper@theedgeofthemap.com', publicKey: vapid.publicKey, privateKey: vapid.privateKey },
+    TTL: 24 * 60 * 60,
+    ...options,
+  }),
+  generateVapid: () => webpush.generateVAPIDKeys(),
+}
+
+// Home network alerts (heartbeat.js). Two SSM parameters set it up; the database
+// is opened only when there is an alert to send.
+const heartbeat = process.env.PUBLISHED_BUCKET
+  ? createHeartbeat({
+    store: monitorStore,
+    token: () => secret('/eotm/home-heartbeat-token'),
+    notify: async (message) => createRequests({ control, ...notices }).alertOperator(await secret('/eotm/home-alert-email'), message),
+  })
+  : undefined
+
 const http = createHandler({
-  control: { query: async (sql, params) => (await poolFor(process.env.CONTROL_DATABASE_PARAM)).query(sql, params) },
+  control,
   siteDb: (site) => poolFor(site.connection_param),
   published: process.env.PUBLISHED_BUCKET ? {
     async read(slug) {
@@ -279,12 +309,8 @@ const http = createHandler({
   sanitize: (schema) => (type, data) => sanitizeDocumentData(schema, type, data, purify),
   // Change requests (requests.js). SES in the sandbox can still send to the
   // operators' own verified addresses, which is everyone this goes to.
-  sendEmail,
-  sendPush: (subscription, payload, vapid) => webpush.sendNotification(subscription, payload, {
-    vapidDetails: { subject: 'mailto:keeper@theedgeofthemap.com', publicKey: vapid.publicKey, privateKey: vapid.privateKey },
-    TTL: 24 * 60 * 60,
-  }),
-  generateVapid: () => webpush.generateVAPIDKeys(),
+  ...notices,
+  heartbeat,
   // Uptime monitors on the management page (monitors.js). The read-only key is
   // pasted on the Manage page; UPTIMEROBOT_KEY_PARAM, if set, names one in SSM instead.
   monitors: createMonitors({
@@ -329,6 +355,11 @@ export async function handler(event, context) {
   if (event?.eotmUsageCheck === true && !event.requestContext) {
     if (!usage) throw new Error('usage check needs PUBLISHED_BUCKET')
     return usage.check()
+  }
+  // EventBridge Scheduler, every minute: {"eotmHomeCheck": true} (heartbeat.js).
+  if (event?.eotmHomeCheck === true && !event.requestContext) {
+    if (!heartbeat) throw new Error('home check needs PUBLISHED_BUCKET')
+    return heartbeat.check()
   }
   return http(event, context)
 }
