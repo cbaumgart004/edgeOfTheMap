@@ -67,6 +67,14 @@ export function createHeartbeat(deps) {
       return { ok: true }
     },
 
+    // For the Manage page: null before the first heartbeat.
+    async status() {
+      const beat = await deps.store.read(BEAT_KEY)
+      if (!beat) return null
+      const down = now() - beat.at > DOWN_AFTER
+      return { down, lastHeard: beat.at }
+    },
+
     // EventBridge Scheduler, every minute: one push when contact is lost, one
     // when it is back. An undelivered push is tried again, less and less often.
     async check() {

@@ -389,6 +389,10 @@ no login.
   schedule runs as role `eotm-console-scheduler`, allowed `lambda:InvokeFunction` on this function.
   A missing grant shows as "Could not read" beside that figure; the rest still shows.
   **Unverified:** UptimeRobot API v2 against a real key; tested against a fake of its documented shape.
+- **Notification history** (`notifications`, control migration `013`): every ticket and home network
+  notification is kept for the login it went to for 180 days, whether or not a device showed it, and
+  listed on the Manage page under Notifications beside whether the home network is answering now.
+  Test notifications and the usage alert's emails are not kept.
 - **Home network alerts** (`api/heartbeat.js`): homelabserv's logger (netwatch) sends
   `POST /api/heartbeat` once a minute while its internet works. After three minutes of silence one
   push says contact was lost; when heartbeats return, one more gives the duration and the likely

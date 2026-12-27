@@ -279,6 +279,12 @@
     .card > details.fold[open] > summary { margin-bottom: 8px; }
     .request { white-space: pre-wrap; margin: 0; font-size: 15px; }
     .card.is-done { opacity: .6; }
+    /* Past notifications: a line each, the newest first. */
+    #notifications { margin: 16px 0; }
+    #notifications[open] > summary { margin-bottom: 10px; }
+    #n-list li { display: block; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; }
+    #n-list p { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+    #n-count .is-down { color: var(--danger); font-weight: 600; }
     /* Tickets, worked like Azure DevOps items: a state chip, assignee, and a thread. */
     .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
     .tabs button { min-height: 36px; padding: 0 12px; font-size: 14px; background: var(--bg); color: var(--ink); border-color: var(--line); }
@@ -470,6 +476,22 @@
 
     <section data-view="manage" hidden>
       <div class="row" style="margin-top:0"><button type="button" id="manage-back" class="link">← Your sites</button></div>
+      <details id="notifications" class="fold">
+        <summary><h2>Notifications <span id="n-count" class="meta"></span></h2></summary>
+        <div class="tabs" role="group" aria-label="Show notifications">
+          <button type="button" data-notices="all" aria-pressed="true">All</button>
+          <button type="button" data-notices="home" aria-pressed="false">Home network</button>
+          <button type="button" data-notices="ticket" aria-pressed="false">Tickets</button>
+        </div>
+        <ul id="n-list"></ul>
+        <p class="row"><button type="button" id="n-more" class="link" hidden></button></p>
+        <div class="row">
+          <button type="button" id="push-on">Turn on notifications on this device</button>
+          <button type="button" id="push-test-ticket" class="link" hidden>Test a new-ticket alert</button>
+          <button type="button" id="push-test" class="link" hidden>Send a test</button>
+        </div>
+        <p id="push-note" class="meta"></p>
+      </details>
       <h2>Tickets <span id="m-req-count" class="meta"></span></h2>
       <div class="tabs" role="group" aria-label="Show tickets">
         <button type="button" data-tickets="open" aria-pressed="true">Open</button>
@@ -477,12 +499,6 @@
         <button type="button" data-tickets="closed" aria-pressed="false">Closed</button>
       </div>
       <ul id="m-requests"></ul>
-      <div class="row">
-        <button type="button" id="push-on">Turn on notifications on this device</button>
-        <button type="button" id="push-test-ticket" class="link" hidden>Test a new-ticket alert</button>
-        <button type="button" id="push-test" class="link" hidden>Send a test</button>
-      </div>
-      <p id="push-note" class="meta"></p>
       <details id="monitors" class="fold">
         <summary><h2>Monitors <span id="m-mon-count" class="meta"></span></h2></summary>
         <ul id="m-monitors" class="monitors"></ul>

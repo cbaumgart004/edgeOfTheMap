@@ -17,6 +17,7 @@ import { ServiceError } from '../core/service.js'
 
 const MAX_BODY = 4000
 const MANAGE_URL = 'https://admin.theedgeofthemap.com/?manage'
+const NOTICES_URL = `${MANAGE_URL}#notifications`
 const HOME_URL = 'https://admin.theedgeofthemap.com/'
 // Azure DevOps' Basic process: New, Active, Resolved, Closed.
 export const STATES = ['new', 'active', 'resolved', 'closed']
@@ -46,6 +47,18 @@ export function createRequests(deps) {
     })))
   }
 
+  // Kept so it can be read again on the admin page. Never throws: a history
+  // that cannot be written must not stop the notification itself.
+  async function remember(userIds, { kind, title, body, url }) {
+    try {
+      if (!userIds.length) return
+      await q('INSERT INTO notifications (user_id, kind, title, body, url) SELECT unnest($1::text[]), $2, $3, $4, $5', [userIds, kind, title, body, url])
+      await q("DELETE FROM notifications WHERE created_at < now() - interval '180 days'")
+    } catch (err) {
+      console.error('[requests] notification not kept:', err.message)
+    }
+  }
+
   // Email and push to every operator. Never throws: the request is already saved.
   async function announce({ subject, text, url }) {
     try {
@@ -56,6 +69,7 @@ export function createRequests(deps) {
           jobs.push(deps.sendEmail({ to, subject, text: `${text}\n\n${url}` }).catch((err) => console.error('[requests] email to', to, 'failed:', err.message)))
         }
       }
+      jobs.push(remember(ops.map((o) => o.user_id), { kind: 'ticket', title: subject, body: text, url }))
       const subs = (await q('SELECT endpoint, keys FROM push_subscriptions WHERE user_id = ANY($1)', [ops.map((o) => o.user_id)])).rows
       if (subs.length) jobs.push(pushTo(subs, JSON.stringify({ title: subject, body: text.slice(0, 180), url })))
       await Promise.all(jobs)
@@ -90,6 +104,7 @@ export function createRequests(deps) {
         jobs.push(deps.sendEmail({ to: ticket.email, subject, text: `${text}\n\n${HOME_URL}` }).catch((err) => console.error('[requests] email to requester failed:', err.message)))
       }
       if (ticket.user_id) {
+        jobs.push(remember([ticket.user_id], { kind: 'ticket', title: subject, body: text, url: HOME_URL }))
         const subs = (await q('SELECT endpoint, keys FROM push_subscriptions WHERE user_id = ANY($1)', [[ticket.user_id]])).rows
         if (subs.length) jobs.push(pushTo(subs, JSON.stringify({ title: subject, body: text.slice(0, 180), url: HOME_URL })))
       }
@@ -238,11 +253,19 @@ export function createRequests(deps) {
         `SELECT o.user_id FROM operators o JOIN neon_auth."user" u ON u.id::text = o.user_id WHERE lower(u.email) = $1`, [email.trim().toLowerCase()])
       if (!op) throw new Error('the alert address is not an operator login')
       const subs = (await q('SELECT endpoint, keys FROM push_subscriptions WHERE user_id = $1', [op.user_id])).rows
-      const results = await pushTo(subs, JSON.stringify({ title, body, url: MANAGE_URL }), { urgency: 'high' })
-      if (results.some((r) => r !== false)) return true
-      if (!deps.sendEmail) return false
-      await deps.sendEmail({ to: email.trim(), subject: title, text: body })
+      const results = await pushTo(subs, JSON.stringify({ title, body, url: NOTICES_URL }), { urgency: 'high' })
+      if (!results.some((r) => r !== false)) {
+        if (!deps.sendEmail) return false
+        await deps.sendEmail({ to: email.trim(), subject: title, text: body })
+      }
+      // Only once it was accepted: an undelivered alert is tried again (heartbeat.js).
+      await remember([op.user_id], { kind: 'home', title, body, url: NOTICES_URL })
       return true
+    },
+
+    // What this login was told, newest first, for the Manage page.
+    async notifications(user) {
+      return (await q('SELECT id, kind, title, body, url, created_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200', [user.id])).rows
     },
 
     // A test notification to the caller's own browsers, from the Manage page.
