@@ -10,7 +10,7 @@
 // email or push is logged and never loses the ticket.
 //
 // deps: control { query }, sendEmail({ to, subject, text }) (optional: absent
-// means no email), sendPush(subscription, payload, vapid) -> throws with
+// means no email), sendPush(subscription, payload, vapid, { urgency }) -> throws with
 // statusCode 404/410 for a gone subscription, generateVapid() -> { publicKey, privateKey }
 
 import { ServiceError } from '../core/service.js'
@@ -37,9 +37,9 @@ export function createRequests(deps) {
     return (vapid = (await q("SELECT value FROM console_settings WHERE name = 'vapid'")).rows[0].value)
   }
 
-  async function pushTo(subs, payload) {
+  async function pushTo(subs, payload, options) {
     const keys = await vapidKeys()
-    return Promise.all(subs.map((s) => deps.sendPush({ endpoint: s.endpoint, keys: s.keys }, payload, keys).catch(async (err) => {
+    return Promise.all(subs.map((s) => deps.sendPush({ endpoint: s.endpoint, keys: s.keys }, payload, keys, options).catch(async (err) => {
       if (err.statusCode === 404 || err.statusCode === 410) await q('DELETE FROM push_subscriptions WHERE endpoint = $1', [s.endpoint])
       else console.error('[requests] push failed:', err.message)
       return false
@@ -229,6 +229,20 @@ export function createRequests(deps) {
 
     async unsubscribe(user, endpoint) {
       await q('DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2', [String(endpoint ?? ''), user.id])
+    },
+
+    // An alert for one operator only (heartbeat.js): a push to their browsers,
+    // or an email when no browser took it. True once either was accepted.
+    async alertOperator(email, { title, body }) {
+      const { rows: [op] } = await q(
+        `SELECT o.user_id FROM operators o JOIN neon_auth."user" u ON u.id::text = o.user_id WHERE lower(u.email) = $1`, [email.trim().toLowerCase()])
+      if (!op) throw new Error('the alert address is not an operator login')
+      const subs = (await q('SELECT endpoint, keys FROM push_subscriptions WHERE user_id = $1', [op.user_id])).rows
+      const results = await pushTo(subs, JSON.stringify({ title, body, url: MANAGE_URL }), { urgency: 'high' })
+      if (results.some((r) => r !== false)) return true
+      if (!deps.sendEmail) return false
+      await deps.sendEmail({ to: email.trim(), subject: title, text: body })
+      return true
     },
 
     // A test notification to the caller's own browsers, from the Manage page.
