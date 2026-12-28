@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { JSDOM } from 'jsdom'
@@ -219,6 +219,26 @@ describe('console API', () => {
     const file = await get('/favicon.png')
     expect(file.statusCode).toBe(302)
     expect(file.headers.location).toBe('/_static/favicon.png')
+  })
+
+  it('a file on the page route is warned about only when the site has it, and once', async () => {
+    const warned = []
+    const spy = vi.spyOn(console, 'warn').mockImplementation((...a) => warned.push(a.at(-1)))
+    const asked = []
+    const fake = async (url) => {
+      asked.push(url)
+      if (url.endsWith('/new-logo.png')) return new Response(null, { headers: { 'content-type': 'image/png' } })
+      if (url.endsWith('/app.json')) return new Response(null, { headers: { 'content-type': 'text/html' } })
+      if (url.endsWith('/slow.png')) throw new Error('timed out')
+      return new Response(null, { status: 404 })
+    }
+    const { call } = setup({ fetch: fake })
+    const get = (path) => call('GET', `${base}/page${path}`, { token: null, origin: null, headers: { 'x-forwarded-host': 'spiritseedswellness.com' } })
+    for (const path of ['/new-logo.png', '/new-logo.png', '/services/runtime-config.json', '/app.json', '/slow.png', '/_static/loop.png']) expect((await get(path)).statusCode).toBe(302)
+    spy.mockRestore()
+    expect(warned).toEqual(['/new-logo.png', '/slow.png'])
+    expect(asked).toHaveLength(4)
+    expect(asked[0]).toBe('https://spiritseedswellness.com/_static/new-logo.png')
   })
 
   it('a page the app serves without a document of its own answers 200, not 404', async () => {

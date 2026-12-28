@@ -337,7 +337,8 @@ no login.
   error. Spirit Seeds and StoryShaped (2026-10-12) rewrite `/` and `/<*>` here on their Amplify apps,
   after pass-through rules for their files (`/index.html`, `/assets/<*>`, their public folders and
   icons) and `/_static/<*>` to `/<*>`; a file without a rule reaches the API, which sends it to
-  `/_static/` and logs a warning naming it. **A new top-level file or folder in a site's `public/`
+  `/_static/` and logs a warning naming it if the site has that file (a scanner asking for one it never
+  had is not logged). **A new top-level file or folder in a site's `public/`
   needs a pass-through rule.** Amplify does not serve a nested `index.html` ahead of its rewrites
   (probed 2026-10-12), refuses a regular-expression source for a rewrite to another host, and a
   `404-200` rule to another host answers 404, which is why the rules are shaped this way. Edge of the

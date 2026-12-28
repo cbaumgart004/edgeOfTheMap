@@ -211,6 +211,23 @@ export function createHandler(deps) {
     return Object.keys(add).length ? { ...site.schema, ...add } : site.schema
   }
 
+  // A file on the page route needs a rule on the site's Amplify app, but only if
+  // the site has it: scanners ask every site for files it never had, and those
+  // are not worth a warning. Each address is looked for once per container.
+  const looked = new Set()
+  async function warnUnruled(site, base, path) {
+    const key = `${site.slug} ${path}`
+    // /_static/ here is this very look, come back round by the app's rules.
+    if (path.startsWith('/_static/') || looked.has(key) || looked.size >= 500) return
+    looked.add(key)
+    try {
+      const res = await (deps.fetch ?? globalThis.fetch)(`${base}/_static${encodeURI(path)}`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(2000) })
+      // An app answers an unknown address with its own page, so HTML is not the file.
+      if (!res.ok || /^text\/html/i.test(res.headers.get('content-type') ?? '')) return
+    } catch { /* could not look: say so below rather than miss a real one */ }
+    console.warn('[console-api] a file reached the page route; add a rule for it on the Amplify app', site.slug, path)
+  }
+
   // The address a public request came in on (Amplify's X-Forwarded-Host) when
   // it is one of the site's own, else its first; a preview address is kept
   // from search engines.
@@ -466,7 +483,7 @@ export function createHandler(deps) {
         let path = '/'
         try { path = decodeURIComponent(pg[1] ?? '/').replace(/(.)\/+$/, '$1') || '/' } catch { /* as / */ }
         if (/\.[a-z0-9]+$/i.test(path)) {
-          console.warn('[console-api] a file reached the page route; add a rule for it on the Amplify app', site.slug, path)
+          await warnUnruled(site, askingHost(event, site).base, path)
           return { statusCode: 302, headers: { location: `/_static${path}`, 'cache-control': 'public, max-age=300' }, body: '' }
         }
         const { base, preview } = askingHost(event, site)
