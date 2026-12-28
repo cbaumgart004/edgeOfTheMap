@@ -43,6 +43,7 @@ import { migrate as runMigrations } from './migrate.js'
 import { register } from './register.js'
 import { createMonitors } from './monitors.js'
 import { createLogs } from './logs.js'
+import { strictSsl } from './connection.js'
 import { createUsage } from './usage.js'
 import { createHeartbeat } from './heartbeat.js'
 import { createRequests } from './requests.js'
@@ -72,8 +73,8 @@ async function secret(name) {
 // the database swapped for `control-db:<database>`.
 async function connectionFor(param) {
   const inControl = /^control-db:([a-z][a-z0-9_]*)$/.exec(param)
-  if (!inControl) return secret(param)
-  const url = new URL(await secret(process.env.CONTROL_DATABASE_PARAM))
+  if (!inControl) return strictSsl(await secret(param))
+  const url = new URL(strictSsl(await secret(process.env.CONTROL_DATABASE_PARAM)))
   url.pathname = `/${inControl[1]}`
   return url.href
 }

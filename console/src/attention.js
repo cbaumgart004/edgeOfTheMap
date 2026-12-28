@@ -38,7 +38,23 @@ export function outages(m, now = Date.now()) {
 // Informational log lines are routine and never count as unread.
 export const isProblem = (line) => line.level === 'ERROR' || line.level === 'WARN' || line.level === 'FATAL'
 
-// The unread keys of each kind. marks: { notice: Set, … }, or null when they
+// The log with lines that say the same thing put together, in the order each was
+// last logged: { key, ids, level, text, times }, newest time first. The process
+// number Node puts before its own warnings is not part of what is said. A group
+// goes by its latest line's id, so when it happens again it is unread again.
+export function groupLog(lines) {
+  const groups = new Map()
+  for (const l of lines) {
+    const said = `${l.level} ${l.text.replace(/^\(node:\d+\)/, '(node)')}`
+    if (!groups.has(said)) groups.set(said, { key: l.id, said, ids: [], level: l.level, text: l.text, times: [] })
+    const g = groups.get(said)
+    if (l.id) g.ids.push(l.id)
+    g.times.push(l.at)
+  }
+  return [...groups.values()]
+}
+
+// The unread keys of each kind; for the log, of each group with an unread line. marks: { notice: Set, … }, or null when they
 // could not be read, and then nothing is called unread.
 export function unread({ marks, notices, tickets, monitors, log, me, now = Date.now() }) {
   const left = (kind, keys) => (marks ? keys.filter((k) => !marks[kind].has(k)) : [])
@@ -46,7 +62,7 @@ export function unread({ marks, notices, tickets, monitors, log, me, now = Date.
     notice: left('notice', (notices ?? []).map((n) => n.id)),
     ticket: left('ticket', (tickets ?? []).map((t) => ticketKey(t, me))),
     monitor: left('monitor', (monitors ?? []).flatMap((m) => outages(m, now).map((e) => eventKey(m, e)))),
-    log: left('log', (log ?? []).filter((l) => l.id && isProblem(l)).map((l) => l.id)),
+    log: marks ? groupLog((log ?? []).filter(isProblem)).filter((g) => g.ids.some((id) => !marks.log.has(id))).map((g) => g.key) : [],
   }
 }
 
@@ -96,8 +112,8 @@ export function attention({ home, notices = [], tickets = [], monitors = [], log
     out.push({ level: 'warning', title: plural(rest.length, 'more unread ticket'), detail: '', at: null, go: 'tickets', marks: { kind: 'ticket', items: rest.map((t) => ticketKey(t, me)) } })
   }
 
-  const errors = log.filter((l) => has.log.has(l.id))
-  if (errors.length) out.push({ level: 'warning', title: plural(errors.length, 'unread API error or warning', 'unread API errors and warnings'), detail: errors[0].text.slice(0, 160), at: errors[0].at, go: 'api-log', marks: { kind: 'log', items: errors.map((l) => l.id) } })
+  const errors = groupLog(log.filter(isProblem)).filter((g) => has.log.has(g.key))
+  if (errors.length) out.push({ level: 'warning', title: plural(errors.length, 'unread API error or warning', 'unread API errors and warnings'), detail: `${errors[0].text.slice(0, 160)}${errors[0].times.length > 1 ? ` (${errors[0].times.length} times)` : ''}`, before: errors[0].times.length > 1 ? 'Last' : '', at: errors[0].times[0], go: 'api-log', marks: { kind: 'log', items: errors.flatMap((g) => g.ids) } })
 
   for (const [part, message] of Object.entries(failed)) out.push({ level: 'warning', title: `${part} could not load`, detail: message, at: null, go: null, marks: null })
 
