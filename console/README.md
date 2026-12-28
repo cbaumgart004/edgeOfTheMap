@@ -361,7 +361,9 @@ no login.
   and the API log's errors and warnings carry a count and a dot per row, kept per operator so every
   device agrees. The dot turns one row over; the bar above a list marks the ticked rows, or all in
   view. Opening a ticket reads it and its notification; a reply makes it unread again. Routine log
-  lines are never counted. Outages older than 30 days are not unread, unless the monitor is still down.
+  lines are never counted. Log lines that say the same thing are one row, with a count that opens to
+  each time it was logged; marking the row marks them all, and one more makes it unread again. Marking
+  something shows at once, then everything is read again. Outages older than 30 days are not unread, unless the monitor is still down.
 - **Ticket tabs:** Open holds New and Active only. Resolved and Closed tickets show only under their
   own tabs, with a count there if one is unread.
 - **Monitors on the Manage page** (`api/monitors.js`): every UptimeRobot monitor with its status and

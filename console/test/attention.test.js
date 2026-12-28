@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { attention, eventKey, ticketKey, TICKET_VIEWS, unread, viewOf } from '../src/attention.js'
+import { attention, eventKey, groupLog, ticketKey, TICKET_VIEWS, unread, viewOf } from '../src/attention.js'
 
 const NOW = Date.parse('2026-12-28T06:00:00Z')
 const HOUR = 3_600_000
@@ -20,7 +20,17 @@ describe('unread', () => {
   })
 
   it('counts log errors and warnings, not routine lines', () => {
-    expect(unread({ marks: marks(), log: [{ id: 'a', level: 'INFO' }, { id: 'b', level: 'WARN' }, { id: 'c', level: 'ERROR' }] }).log).toEqual(['b', 'c'])
+    expect(unread({ marks: marks(), log: [{ id: 'a', level: 'INFO', text: 'x' }, { id: 'b', level: 'WARN', text: 'y' }, { id: 'c', level: 'ERROR', text: 'z' }] }).log).toEqual(['b', 'c'])
+  })
+
+  it('puts identical log lines in one group, unread until every line is read', () => {
+    const log = [{ id: 'c', at: 3, level: 'ERROR', text: '(node:9) Warning: ssl' }, { id: 'b', at: 2, level: 'WARN', text: 'other' }, { id: 'a', at: 1, level: 'ERROR', text: '(node:2) Warning: ssl' }]
+    expect(groupLog(log)).toEqual([expect.objectContaining({ key: 'c', ids: ['c', 'a'], times: [3, 1] }), expect.objectContaining({ key: 'b', times: [2] })])
+    const left = (...read) => unread({ marks: marks({ log: new Set(read) }), log }).log
+    expect(left()).toEqual(['c', 'b'])
+    expect(left('a')).toEqual(['c', 'b']) // read before it happened again
+    expect(left('a', 'c')).toEqual(['b'])
+    expect(see({ log }).at(-1)).toMatchObject({ title: '2 unread API errors and warnings', marks: { items: ['c', 'a', 'b'] } })
   })
 
   it('leaves out old outages, except the one a monitor is still in', () => {

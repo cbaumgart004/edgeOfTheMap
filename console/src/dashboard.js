@@ -6,7 +6,7 @@
 
 import { neonAuth } from './auth.js'
 import { mountRunes, mountSigils } from './runes.js'
-import { attention, eventKey, isDown, isOpen, isProblem, outages, ticketKey, TICKET_VIEWS, unread, viewOf } from './attention.js'
+import { attention, eventKey, groupLog, isDown, isOpen, isProblem, outages, ticketKey, TICKET_VIEWS, unread, viewOf } from './attention.js'
 
 const auth = neonAuth({ base: '/_edit/auth' })
 const $ = (sel) => document.querySelector(sel)
@@ -280,6 +280,7 @@ const forgetManage = () => { try { localStorage.removeItem(MANAGE_CACHE) } catch
 function fetchManage({ lists = false } = {}) {
   const parts = { ...(lists ? {} : { overview: api('GET', '/api/manage') }), requests: api('GET', '/api/manage/requests'), monitors: api('GET', '/api/manage/monitors'), notices: api('GET', '/api/manage/notifications'), reads: api('GET', '/api/manage/read') }
   for (const [name, p] of Object.entries(parts)) p.then((v) => keepManage(name, v), () => {})
+  parts.askedAt = Date.now()
   return parts
 }
 // Draws the kept page, if there is one for this login, and says it is refreshing.
@@ -384,6 +385,7 @@ let marks = null // what this operator has read (api/reads.js), or null: not kno
 let shownAt = null // when what is on the page was read
 let failed = {}
 let pendingParts = new Set()
+const loadedParts = new Set() // drawn at least once, so a refresh keeps the figures up
 let loadRound = 0
 const PART_NAMES = { reads: 'Read and unread', requests: 'Tickets', monitors: 'Monitors', notices: 'Notifications', log: 'The API log', check: 'The hourly usage check' }
 async function loadLists(parts) {
@@ -399,6 +401,7 @@ async function loadLists(parts) {
       const value = await parts[name]
       if (round !== loadRound) return
       draw(value)
+      loadedParts.add(name)
     } catch (err) {
       if (round !== loadRound) return
       if (!kept) failed[name] = err.message
@@ -409,7 +412,10 @@ async function loadLists(parts) {
     paintRead()
   }
   await Promise.all([
-    take('reads', (r) => { marks = Object.fromEntries(Object.entries(r).map(([k, items]) => [k, new Set(items)])) }, () => { if (!kept) marks = null }),
+    take('reads', (r) => { marks = Object.fromEntries(Object.entries(r).map(([k, items]) => [k, new Set(items)]))
+      // An answer that set out before a mark was saved does not know of it.
+      for (const [k, m] of turned) for (const [i, t] of m) if (t.savedAt >= (parts.askedAt ?? 0)) t.read ? marks[k].add(i) : marks[k].delete(i)
+    }, () => { if (!kept) marks = null }),
     take('requests', renderRequests, (err) => {
       $('#m-req-count').textContent = ''
       $('#m-requests').innerHTML = `<li class="empty">Tickets could not load: ${esc(err.message)}</li>`
@@ -434,11 +440,14 @@ async function refreshLists() {
 // Come back to after a while (a phone keeps the installed app where it was
 // left): the page would otherwise go on showing how things stood then.
 const STALE = 2 * 60_000
-document.addEventListener('visibilitychange', () => {
+const typing = () => Boolean(document.activeElement?.matches('textarea, select, input:not([type=checkbox])'))
+function refreshIfStale() {
   if (document.visibilityState !== 'visible' || document.querySelector('[data-view=manage]').hidden) return
-  if (!shownAt || Date.now() - shownAt < STALE || document.activeElement?.closest('#m-requests')) return
+  if (!shownAt || Date.now() - shownAt < STALE || typing()) return
   refreshLists().catch((err) => say(err.message, true))
-})
+}
+document.addEventListener('visibilitychange', refreshIfStale)
+window.addEventListener('focus', refreshIfStale)
 
 // ---------------------------------------------------------------- dashboard
 let usageCheck = null
@@ -470,18 +479,18 @@ function drawDashboard() {
   const down = mons.filter(isDown).length
   const watched = mons.filter((m) => m.status !== 'paused').length
   const open = tickets.filter(isOpen)
-  const errors = apiLog.filter((l) => l.level === 'ERROR' || l.level === 'FATAL').length
-  const wait = (part, tile) => (failed[part] ? { value: '—', note: 'could not load', level: 'warning' } : pendingParts.has(part) && !tile.known ? { value: '…', note: 'checking' } : tile)
+  const problems = groupLog(apiLog.filter(isProblem)).length
+  const wait = (part, tile) => (failed[part] ? { value: '—', note: 'could not load', level: 'warning' } : pendingParts.has(part) && !loadedParts.has(part) ? { value: '…', note: 'checking' } : tile)
   const tiles = [
     { name: 'Home network', go: 'notifications', ...wait('notices', home
-      ? { known: true, value: home.down ? 'Down' : 'Up', note: `last heard ${brief(home.lastHeard)}`, level: home.down ? 'critical' : 'good' }
+      ? { value: home.down ? 'Down' : 'Up', note: `last heard ${brief(home.lastHeard)}`, level: home.down ? 'critical' : 'good' }
       : { value: '—', note: 'no heartbeat yet' }) },
     { name: 'Monitors', go: 'monitors', ...wait('monitors', mons.length
-      ? { known: true, value: down ? `${down} down` : 'All up', note: `${mons.filter((m) => m.status === 'up').length} of ${watched} up`, level: down ? 'critical' : 'good' }
+      ? { value: down ? `${down} down` : 'All up', note: `${mons.filter((m) => m.status === 'up').length} of ${watched} up`, level: down ? 'critical' : 'good' }
       : { value: '—', note: 'none connected' }) },
-    { name: 'Open tickets', go: 'tickets', ...wait('requests', { known: tickets.length > 0, value: String(open.length), note: `${open.filter((t) => t.status === 'new').length} new, ${un.ticket.length} unread` }) },
-    { name: 'Unread notifications', go: 'notifications', ...wait('notices', { known: notices.length > 0, value: marks ? String(un.notice.length) : '—', note: `${notices.length} kept` }) },
-    { name: 'API errors, 24 hours', go: 'api-log', ...wait('log', { value: String(errors), note: marks ? `${un.log.length} unread, warnings included` : '', level: errors ? 'warning' : 'good' }) },
+    { name: 'Open tickets', go: 'tickets', ...wait('requests', { value: String(open.length), note: `${open.filter((t) => t.status === 'new').length} new, ${un.ticket.length} unread` }) },
+    { name: 'Unread notifications', go: 'notifications', ...wait('notices', { value: marks ? String(un.notice.length) : '—', note: `${notices.length} kept` }) },
+    { name: 'Unread API problems', go: 'api-log', ...wait('log', { value: marks ? String(un.log.length) : '—', note: `${problems} in 24 hours`, level: un.log.length ? 'warning' : marks ? 'good' : undefined }) },
     { name: 'Usage & cost', go: 'usage', ...wait('check', usageCheck
       ? { value: usageCheck.breaches.length ? 'Over' : 'OK', note: `${usageCheck.problems.length ? 'incomplete check' : 'checked'} ${brief(usageCheck.at)}`,
         // Hourly: one much older than that has stopped running.
@@ -503,7 +512,7 @@ $('#dash').addEventListener('click', (e) => {
   const to = e.target.closest('[data-go]')?.dataset.go
   if (to) return go(to)
   const i = e.target.closest('[data-attention]')?.dataset.attention
-  if (i != null) { const { kind, items } = attentionItems[i].marks; setRead(kind, items, true) }
+  if (i != null) { const { kind, items } = attentionItems[i].marks; setRead(kind, items, true, { refresh: true }) }
 })
 $('#d-refresh').addEventListener('click', () => refreshLists().catch((err) => say(err.message, true)))
 
@@ -520,7 +529,7 @@ function inView(kind) {
   if (kind === 'notice') return noticesInView().map((n) => n.id)
   if (kind === 'ticket') return tickets.filter((t) => TICKET_VIEWS[ticketView](t, me)).map((t) => ticketKey(t, me))
   if (kind === 'monitor') return [...monitorData.values()].flatMap((m) => outages(m).map((e) => eventKey(m, e)))
-  return apiLog.filter((l) => l.id && isProblem(l)).map((l) => l.id)
+  return groupLog(apiLog.filter(isProblem)).filter((g) => g.key).map((g) => g.key)
 }
 // Brings every dot, badge and bar up to date in place, so nothing half typed
 // or just being opened is drawn again.
@@ -565,8 +574,17 @@ function paintRead() {
 }
 // Shown at once and then saved; put back if saving fails. A ticket carries the
 // notifications that announced it along with it.
-async function setRead(kind, keys, read) {
+// refresh: read everything again once saved, as after a press of Mark read.
+const turned = new Map(['notice', 'ticket', 'log', 'monitor'].map((k) => [k, new Map()])) // item -> { read, savedAt }
+let saving = Promise.resolve() // one save at a time, so the last press wins
+let refreshTimer = null
+async function setRead(kind, keys, read, { refresh = false } = {}) {
   if (!marks || !keys.length) return
+  // A log row stands for every line that says the same.
+  if (kind === 'log') {
+    const lines = new Map(groupLog(apiLog).map((g) => [g.key, g.ids]))
+    keys = [...new Set(keys.flatMap((k) => lines.get(k) ?? [k]))]
+  }
   const jobs = [[kind, keys]]
   if (kind === 'ticket') {
     const ids = new Set(keys.map((k) => `#ticket-${k.split('/')[0]}`))
@@ -576,29 +594,39 @@ async function setRead(kind, keys, read) {
   for (const [k, items] of jobs) {
     const changed = items.filter((i) => marks[k].has(i) !== read)
     if (!changed.length) continue
+    const mine = { read, savedAt: Infinity }
     const turn = (on) => { for (const i of changed) on ? marks[k].add(i) : marks[k].delete(i) }
+    for (const i of changed) turned.get(k).set(i, mine)
     turn(read)
     paintRead()
     try {
-      await api('PUT', '/api/manage/read', { kind: k, items: changed, read })
+      const save = saving.then(() => api('PUT', '/api/manage/read', { kind: k, items: changed, read }))
+      saving = save.catch(() => {})
+      await save
+      mine.savedAt = Date.now()
       keepManage('reads', Object.fromEntries(Object.entries(marks).map(([name, set]) => [name, [...set]])))
     } catch (err) {
+      for (const i of changed) if (turned.get(k).get(i) === mine) turned.get(k).delete(i)
       turn(!read)
       paintRead()
       say(`Not saved as ${read ? 'read' : 'unread'}: ${err.message}`, true)
+      return
     }
   }
+  if (!refresh) return
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => { if (!typing()) refreshLists().catch((err) => say(err.message, true)) }, 800)
 }
 $('[data-view=manage]').addEventListener('click', (e) => {
   if (e.target.closest('[data-turn]')) {
     const row = e.target.closest('[data-key]')
-    return setRead(row.dataset.kind, [row.dataset.key], row.classList.contains('is-unread'))
+    return setRead(row.dataset.kind, [row.dataset.key], row.classList.contains('is-unread'), { refresh: true })
   }
   const act = e.target.closest('[data-mark]')
   if (act) {
     const kind = act.closest('[data-bar]').dataset.bar
     const sel = inView(kind).filter((k) => picked[kind].has(k))
-    setRead(kind, sel.length ? sel : inView(kind), act.dataset.mark === 'read')
+    setRead(kind, sel.length ? sel : inView(kind), act.dataset.mark === 'read', { refresh: true })
     picked[kind].clear()
     return paintRead()
   }
@@ -984,19 +1012,25 @@ $('#u-body').addEventListener('submit', (e) => {
 let apiLog = []
 function renderLog() {
   const errorsOnly = $('#log-errors').checked
-  const lines = errorsOnly ? apiLog.filter((l) => l.level !== 'INFO' && l.level !== 'DEBUG') : apiLog
-  $('#log-lines').innerHTML = lines.map((l) => {
-    const text = `<span class="meta">${esc(when(l.at))}</span> <strong>${esc(l.level)}</strong> <code>${esc(l.text)}</code>`
-    return l.id && isProblem(l)
-      ? `<li class="log readable is-${esc(l.level.toLowerCase())}" data-kind="log" data-key="${esc(l.id)}">${pick(`${l.level} at ${when(l.at)}`)}<div>${text}</div>${dot}</li>`
-      : `<li class="log is-${esc(l.level.toLowerCase())}">${text}</li>`
+  const groups = groupLog(errorsOnly ? apiLog.filter(isProblem) : apiLog)
+  // Drawing again keeps open whichever lists of times were open.
+  const openTimes = new Set([...document.querySelectorAll('#log-lines details[open]')].map((d) => d.dataset.said))
+  $('#log-lines').innerHTML = groups.map((g) => {
+    const n = g.times.length
+    const text = `<span class="meta">${n > 1 ? 'Last ' : ''}${esc(when(g.times[0]))}</span> <strong>${esc(g.level)}</strong> <code>${esc(g.text)}</code>${n > 1
+      ? `<details data-said="${esc(g.said)}"${openTimes.has(g.said) ? ' open' : ''}><summary>${n} times since ${esc(when(g.times.at(-1)))}</summary><ol class="log-times">${g.times.map((t) => `<li>${esc(when(t))}</li>`).join('')}</ol></details>` : ''}`
+    return g.key && isProblem(g)
+      ? `<li class="log readable is-${esc(g.level.toLowerCase())}" data-kind="log" data-key="${esc(g.key)}">${pick(`${g.level} at ${when(g.times[0])}`)}<div>${text}</div>${dot}</li>`
+      : `<li class="log is-${esc(g.level.toLowerCase())}">${text}</li>`
   }).join('')
     || `<li class="empty">${errorsOnly ? 'No errors or warnings' : 'Nothing logged'} in the last 24 hours.</li>`
   paintRead()
 }
 function drawLog(r) {
   apiLog = r.lines
-  $('#log-count').textContent = `(${r.lines.filter((l) => l.level === 'ERROR' || l.level === 'FATAL').length} errors)`
+  const lines = apiLog.filter(isProblem)
+  const kinds = groupLog(lines).length
+  $('#log-count').textContent = kinds ? `${kinds} problem${kinds === 1 ? '' : 's'}, logged ${lines.length} time${lines.length === 1 ? '' : 's'}` : 'no problems'
   renderLog()
 }
 async function loadLog() {
