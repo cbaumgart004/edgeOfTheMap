@@ -6,6 +6,7 @@
 // deps (from handler.js): control, releases(), createLogin({ email, password, name }),
 //   siteSchema(slug): the schema shipped in this package (schema/sites/<slug>.json)
 //   requests: api/requests.js (tickets and this operator's push subscriptions)
+//   reads: api/reads.js, what this operator has read
 //   monitors: api/monitors.js, the UptimeRobot monitors and their key
 //   heartbeat: api/heartbeat.js, whether the home network is answering (optional)
 //   logs({ hours, errorsOnly }): api/logs.js, this API's own CloudWatch log (absent outside Lambda)
@@ -271,6 +272,8 @@ export function createManage(deps, { onSiteChange }) {
       ])
       return { notifications, home }
     }
+    if (method === 'GET' && rest === '/read') return deps.reads.list(user)
+    if (method === 'PUT' && rest === '/read') { await deps.reads.mark(user, body); return { ok: true } }
     if (method === 'GET' && rest === '/orphans') return orphans()
     if (method === 'POST' && rest === '/orphans/remove') return removeOrphan(body)
     if (method === 'POST' && rest === '/orphans/dismiss') {
@@ -285,6 +288,8 @@ export function createManage(deps, { onSiteChange }) {
       if (!deps.logs) throw new ServiceError(503, 'The API log is only readable when running in Lambda.')
       return deps.logs({ hours: 24 })
     }
+    // What the last hourly check found: one small read, for the dashboard.
+    if (method === 'GET' && rest === '/usage/check') return deps.usage ? deps.usage.lastCheck() : null
     if (rest === '/usage' || rest === '/usage/settings') {
       if (!deps.usage) throw new ServiceError(503, 'Usage is only readable when running in Lambda.')
       if (method === 'GET' && rest === '/usage') return deps.usage.report({ defaultRecipient: user.email, buckets: await buckets() })

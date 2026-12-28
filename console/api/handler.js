@@ -15,6 +15,7 @@ import { createMedia } from '../core/media.js'
 import { checkSchema, defaultData, withSeo, publishedPages, TRAINING_CRAWLERS } from '../schema/schema.js'
 import { createManage } from './manage.js'
 import { createRequests } from './requests.js'
+import { createReads } from './reads.js'
 import { createTraffic } from './traffic.js'
 import { createPublished, PUBLIC_SITE_FIELDS } from './published.js'
 import { createPrerender, pageMeta, pathMeta } from './prerender.js'
@@ -103,7 +104,7 @@ export function createHandler(deps) {
   const requests = createRequests(deps)
   const traffic = createTraffic({ control: deps.control })
   const prerender = createPrerender({ fetch: deps.fetch })
-  const manage = createManage({ ...deps, requests }, { onSiteChange: (slug) => { siteCache.delete(slug); changed.add(slug) } })
+  const manage = createManage({ ...deps, requests, reads: createReads(deps) }, { onSiteChange: (slug) => { siteCache.delete(slug); changed.add(slug) } })
   // Sites whose published snapshot is rebuilt once the request that changed
   // them has answered (handle, below).
   const changed = new Set()

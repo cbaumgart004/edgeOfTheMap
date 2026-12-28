@@ -349,6 +349,20 @@ no login.
   member count and editor version). Monitors opens by itself when one is down or none is connected.
   Each ticket folds to its state, title (the request's first line, there being no title field), site
   and date; a `#ticket-<id>` link from a notification opens that one.
+- **Dashboard** (`src/attention.js`, drawn by `src/dashboard.js`): the Manage page opens on what needs
+  attention, worst first, then a figure for each part of the page. An operator who opens the bare
+  address lands here; the list of sites is `/?sites`. A home network or usage problem stays until it is
+  over; a monitor that is down leaves the list once its outage is marked read, and stays in the
+  Monitors figure. A list that fails to load is named, so a gap never reads as good news. Usage comes
+  from the last hourly check (`GET /api/manage/usage/check`, one S3 read), not a new report. Coming
+  back to the page after two minutes reads the lists again; nothing polls, so Neon can sleep.
+- **Read and unread** (`api/reads.js`, control migration `014`): notifications, tickets, monitor outages
+  and the API log's errors and warnings carry a count and a dot per row, kept per operator so every
+  device agrees. The dot turns one row over; the bar above a list marks the ticked rows, or all in
+  view. Opening a ticket reads it and its notification; a reply makes it unread again. Routine log
+  lines are never counted. Outages older than 30 days are not unread, unless the monitor is still down.
+- **Ticket tabs:** Open holds New and Active only. Resolved and Closed tickets show only under their
+  own tabs, with a count there if one is unread.
 - **Monitors on the Manage page** (`api/monitors.js`): every UptimeRobot monitor with its status and
   30-day uptime. Connect it once on the Manage page by pasting UptimeRobot's **Read-Only API Key**
   (Integrations & API, Main API keys); the API checks it against UptimeRobot, keeps it in
