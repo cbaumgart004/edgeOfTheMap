@@ -142,7 +142,7 @@ export function createRequests(deps) {
       const { rows: [saved] } = await q(
         `INSERT INTO change_requests (site_id, user_id, email, page, body) VALUES ($1, $2, $3, $4, $5)
          RETURNING id, created_at`, [null, null, email, null, body])
-      await announce({ subject: 'Sign-in help', text: `${email} cannot sign in:\n\n${body}`, url: MANAGE_URL })
+      await announce({ subject: 'Sign-in help', text: `${email} cannot sign in:\n\n${body}`, url: `${MANAGE_URL}#ticket-${saved.id}` })
       return { id: saved.id }
     },
 
@@ -227,7 +227,7 @@ export function createRequests(deps) {
       await announce({
         subject: `Update requested: ${ticket.site_name}`,
         text: `${user.email ?? 'An editor'} asks for an update (ticket ${LABEL[ticket.status] ?? ticket.status}):\n\n${ticket.body.slice(0, 600)}`,
-        url: MANAGE_URL,
+        url: `${MANAGE_URL}#ticket-${id}`,
       })
       return { ok: true, created_at: saved.created_at }
     },

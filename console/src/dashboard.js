@@ -6,6 +6,7 @@
 
 import { neonAuth } from './auth.js'
 import { mountRunes, mountSigils } from './runes.js'
+import { attention, eventKey, isDown, isOpen, isProblem, outages, ticketKey, TICKET_VIEWS, unread, viewOf } from './attention.js'
 
 const auth = neonAuth({ base: '/_edit/auth' })
 const $ = (sel) => document.querySelector(sel)
@@ -120,8 +121,9 @@ async function loadSites() {
   $('#manage-open').hidden = !data.operator
   // Only an operator's browser keeps the management page.
   if (!data.operator) forgetManage()
-  // admin.theedgeofthemap.com/?manage opens the management page directly.
-  if (data.operator && new URLSearchParams(location.search).has('manage')) return loadManage()
+  // An operator lands on the dashboard; ?sites (its "Your sites" link) and the
+  // editor's ?site=<slug> open the list of sites.
+  if (data.operator && (new URLSearchParams(location.search).has('manage') || !location.search)) return loadManage()
   $('#sites').innerHTML = data.sites.length
     ? data.sites.map((s) => `<li><a class="site" data-site="${esc(s.slug)}" href="${esc(s.url)}/?edit">${logo(s)}<div><strong>${esc(s.name)}</strong><span>${esc(s.url.replace(/^https:\/\//, ''))} · ${esc(s.role)}</span></div></a>${
       // A site with a preview (or a second domain): open that one instead.
@@ -248,7 +250,7 @@ $('#forgot').addEventListener('click', async () => {
 // Management page (operators): every site, its editor version, photo storage and members.
 let state = null
 // quiet: a refresh after a save, which must not clear the save's message.
-// The page's three requests at once; each is awaited where it is drawn. A
+// The page's requests at once; each is awaited where it is drawn. A
 // failure is handled there, so none is left unhandled here.
 let prefetch = null
 // The page as last loaded, kept in this browser so the next visit draws it as
@@ -274,8 +276,9 @@ function keepManage(part, value) {
   } catch { /* private mode, or full: the page simply loads as before */ }
 }
 const forgetManage = () => { try { localStorage.removeItem(MANAGE_CACHE) } catch { /* private mode */ } }
-function fetchManage() {
-  const parts = { overview: api('GET', '/api/manage'), requests: api('GET', '/api/manage/requests'), monitors: api('GET', '/api/manage/monitors'), notices: api('GET', '/api/manage/notifications') }
+// lists: only what the dashboard sums up, not the sites and logins.
+function fetchManage({ lists = false } = {}) {
+  const parts = { ...(lists ? {} : { overview: api('GET', '/api/manage') }), requests: api('GET', '/api/manage/requests'), monitors: api('GET', '/api/manage/monitors'), notices: api('GET', '/api/manage/notifications'), reads: api('GET', '/api/manage/read') }
   for (const [name, p] of Object.entries(parts)) p.then((v) => keepManage(name, v), () => {})
   return parts
 }
@@ -283,8 +286,9 @@ function fetchManage() {
 function showKeptManage(email) {
   const c = keptManage(email)
   if (!c) return
+  shownAt = c.at
   const settled = (v) => (v === undefined ? Promise.reject(new Error('Loading…')) : Promise.resolve(v))
-  loadManage({ quiet: true, parts: { overview: settled(c.overview), requests: settled(c.requests), monitors: settled(c.monitors), notices: settled(c.notices) } })
+  loadManage({ quiet: true, parts: { overview: settled(c.overview), requests: settled(c.requests), monitors: settled(c.monitors), notices: settled(c.notices), reads: settled(c.reads) } })
     .then(() => { if (!manageLoaded) say('Refreshing…') })
     .catch(() => {})
 }
@@ -362,20 +366,257 @@ async function loadManage({ quiet = false, parts: given = null } = {}) {
   $('#m-logins').innerHTML = (state.logins.length ? '<li class="member login is-head" aria-hidden="true"><span>First name</span><span>Last name</span><span>Username (email)</span></li>' : '')
     + state.logins.map((l) => `<li class="member login">${nameCells(l.name)}<span class="m-email">${esc(l.email)}</span></li>`).join('')
   show('manage')
-  // Requests are one part of the page: failing to load them (say, a migration
-  // not yet run) must not hide the sites, versions and logins above.
-  try {
-    renderRequests(await parts.requests)
-  } catch (err) {
-    $('#m-req-count').textContent = ''
-    $('#m-requests').innerHTML = `<li class="empty">Tickets could not load: ${esc(err.message)}</li>`
-  }
-  loadMonitors(parts.monitors)
-  loadNotices(parts.notices)
+  installHint()
   pushStatus().catch(() => {})
   if (!given) manageLoaded = true
+  // The kept page draws only what was kept; the log and the hourly check are
+  // asked for once the real one loads.
+  loadLists(given ? parts : { ...parts, ...fetchChecks() })
   if (!new URLSearchParams(location.search).has('manage')) history.replaceState({}, '', '/?manage')
 }
+
+// Two more things the dashboard reads, neither of them from Neon.
+const fetchChecks = () => ({ log: api('GET', '/api/manage/logs'), check: api('GET', '/api/manage/usage/check') })
+
+// The lists the dashboard sums up. Each is one part of the page: one failing
+// to load (say, a migration not yet run) must not hide the others.
+let marks = null // what this operator has read (api/reads.js), or null: not known
+let shownAt = null // when what is on the page was read
+let failed = {}
+let pendingParts = new Set()
+let loadRound = 0
+const PART_NAMES = { reads: 'Read and unread', requests: 'Tickets', monitors: 'Monitors', notices: 'Notifications', log: 'The API log', check: 'The hourly usage check' }
+async function loadLists(parts) {
+  const round = ++loadRound
+  const kept = !parts.log
+  failed = {}
+  pendingParts = new Set(Object.keys(PART_NAMES))
+  if (!kept) shownAt = null
+  drawDashboard()
+  const take = async (name, draw, onError) => {
+    if (!parts[name]) return
+    try {
+      const value = await parts[name]
+      if (round !== loadRound) return
+      draw(value)
+    } catch (err) {
+      if (round !== loadRound) return
+      if (!kept) failed[name] = err.message
+      onError?.(err)
+    }
+    // A kept part is only what was true last time: still waiting for the real one.
+    if (!kept) pendingParts.delete(name)
+    paintRead()
+  }
+  await Promise.all([
+    take('reads', (r) => { marks = Object.fromEntries(Object.entries(r).map(([k, items]) => [k, new Set(items)])) }, () => { if (!kept) marks = null }),
+    take('requests', renderRequests, (err) => {
+      $('#m-req-count').textContent = ''
+      $('#m-requests').innerHTML = `<li class="empty">Tickets could not load: ${esc(err.message)}</li>`
+    }),
+    take('monitors', renderMonitors, monitorsFailed),
+    take('notices', drawNotices, (err) => {
+      $('#n-count').textContent = ''
+      $('#n-list').innerHTML = `<li class="empty">Notifications could not load: ${esc(err.message)}</li>`
+    }),
+    take('log', drawLog, (err) => { $('#log-lines').innerHTML = `<li class="empty">${esc(err.message)}</li>` }),
+    take('check', (c) => { usageCheck = c }),
+  ])
+  if (round !== loadRound || kept) return
+  shownAt = Date.now()
+  drawDashboard()
+  if (location.hash === '#notifications' && !noticesAsked) openNotices()
+}
+// Read again without drawing the site cards, whose forms may be half filled in.
+async function refreshLists() {
+  await loadLists({ ...fetchManage({ lists: true }), ...fetchChecks() })
+}
+// Come back to after a while (a phone keeps the installed app where it was
+// left): the page would otherwise go on showing how things stood then.
+const STALE = 2 * 60_000
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || document.querySelector('[data-view=manage]').hidden) return
+  if (!shownAt || Date.now() - shownAt < STALE || document.activeElement?.closest('#m-requests')) return
+  refreshLists().catch((err) => say(err.message, true))
+})
+
+// ---------------------------------------------------------------- dashboard
+let usageCheck = null
+let home = null
+const current = () => ({ home, notices, tickets, monitors: [...monitorData.values()], log: apiLog, check: usageCheck, marks, me: myEmail ?? sessionEmail })
+// A time as short as it can be: the date only when it is not today.
+const brief = (t) => (new Date(t).toDateString() === new Date().toDateString() ? clock(t)
+  : new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))
+let attentionItems = []
+function drawDashboard() {
+  const now = current()
+  const un = unread(now)
+  const names = Object.fromEntries(Object.entries(failed).map(([k, v]) => [PART_NAMES[k], v]))
+  attentionItems = attention({ ...now, failed: names, title: (t) => ticketTitle(t.body) })
+  const waiting = pendingParts.size > 0
+  const critical = attentionItems.filter((a) => a.level === 'critical').length
+  const n = attentionItems.length
+  $('#d-head').textContent = n ? `${n} ${n === 1 ? 'thing needs' : 'things need'} attention` : waiting ? 'Checking…' : 'Nothing needs attention'
+  $('#d-head').className = critical ? 'is-critical' : n ? 'is-warning' : waiting ? '' : 'is-good'
+  $('#d-at').textContent = waiting ? (shownAt ? `As of ${brief(shownAt)}, refreshing…` : 'Refreshing…') : `As of ${clock(shownAt ?? Date.now())}`
+  $('#d-list').innerHTML = attentionItems.map((a, i) => `<li class="is-${a.level}">
+    <span class="d-icon" aria-hidden="true">${a.level === 'critical' ? '▼' : '!'}</span>
+    <div class="d-text"><strong>${a.level === 'critical' ? '<span class="sr">Critical: </span>' : ''}${esc(a.title)}</strong>
+      <span class="meta">${esc([a.detail, a.at ? `${a.before ? `${a.before} ` : ''}${brief(a.at)}` : ''].filter(Boolean).join(' · '))}</span></div>
+    <span class="d-do">${a.go ? `<button type="button" class="link" data-go="${esc(a.go)}">Open</button>` : ''}${
+      a.marks && marks ? `<button type="button" class="link" data-attention="${i}">Mark read</button>` : ''}</span></li>`).join('')
+
+  const mons = now.monitors
+  const down = mons.filter(isDown).length
+  const watched = mons.filter((m) => m.status !== 'paused').length
+  const open = tickets.filter(isOpen)
+  const errors = apiLog.filter((l) => l.level === 'ERROR' || l.level === 'FATAL').length
+  const wait = (part, tile) => (failed[part] ? { value: '—', note: 'could not load', level: 'warning' } : pendingParts.has(part) && !tile.known ? { value: '…', note: 'checking' } : tile)
+  const tiles = [
+    { name: 'Home network', go: 'notifications', ...wait('notices', home
+      ? { known: true, value: home.down ? 'Down' : 'Up', note: `last heard ${brief(home.lastHeard)}`, level: home.down ? 'critical' : 'good' }
+      : { value: '—', note: 'no heartbeat yet' }) },
+    { name: 'Monitors', go: 'monitors', ...wait('monitors', mons.length
+      ? { known: true, value: down ? `${down} down` : 'All up', note: `${mons.filter((m) => m.status === 'up').length} of ${watched} up`, level: down ? 'critical' : 'good' }
+      : { value: '—', note: 'none connected' }) },
+    { name: 'Open tickets', go: 'tickets', ...wait('requests', { known: tickets.length > 0, value: String(open.length), note: `${open.filter((t) => t.status === 'new').length} new, ${un.ticket.length} unread` }) },
+    { name: 'Unread notifications', go: 'notifications', ...wait('notices', { known: notices.length > 0, value: marks ? String(un.notice.length) : '—', note: `${notices.length} kept` }) },
+    { name: 'API errors, 24 hours', go: 'api-log', ...wait('log', { value: String(errors), note: marks ? `${un.log.length} unread, warnings included` : '', level: errors ? 'warning' : 'good' }) },
+    { name: 'Usage & cost', go: 'usage', ...wait('check', usageCheck
+      ? { value: usageCheck.breaches.length ? 'Over' : 'OK', note: `${usageCheck.problems.length ? 'incomplete check' : 'checked'} ${brief(usageCheck.at)}`,
+        // Hourly: one much older than that has stopped running.
+        level: usageCheck.breaches.length || usageCheck.problems.length || Date.now() - usageCheck.at > 3 * 3_600_000 ? 'warning' : 'good' }
+      : { value: '—', note: 'no hourly check yet' }) },
+  ]
+  const word = { good: '✓', warning: '!', critical: '▼' }
+  $('#d-tiles').innerHTML = tiles.map((t) => `<button type="button" class="tile${t.level ? ` is-${t.level}` : ''}" data-go="${t.go}">
+    <span class="tile-name">${esc(t.name)}</span><strong>${t.level ? `<span class="tile-mark" aria-hidden="true">${word[t.level]}</span>` : ''}${esc(t.value)}</strong><span class="meta">${esc(t.note)}</span></button>`).join('')
+}
+// Opens the part of the page a tile or an attention line is about.
+function go(to) {
+  if (to.startsWith('ticket-')) return openTicket(to)
+  const el = document.getElementById(to)
+  if (el.matches('details')) el.open = true
+  el.scrollIntoView({ block: 'start' })
+}
+$('#dash').addEventListener('click', (e) => {
+  const to = e.target.closest('[data-go]')?.dataset.go
+  if (to) return go(to)
+  const i = e.target.closest('[data-attention]')?.dataset.attention
+  if (i != null) { const { kind, items } = attentionItems[i].marks; setRead(kind, items, true) }
+})
+$('#d-refresh').addEventListener('click', () => refreshLists().catch((err) => say(err.message, true)))
+
+// ---------------------------------------------------------------- read and unread
+// Every row that can be read carries data-kind and data-key. Its dot is a
+// button that turns it over; the bar above each list acts on the rows ticked,
+// or on every unread one in view when none is.
+const picked = { notice: new Set(), ticket: new Set(), log: new Set(), monitor: new Set() }
+const dot = '<button type="button" class="dot-btn" data-turn></button>'
+const pick = (label) => `<label class="pick"><input type="checkbox" data-pick aria-label="Select ${esc(label)}" /></label>`
+// The keys the list of a kind is showing under its chosen tab, older ones included.
+function inView(kind) {
+  const me = myEmail ?? sessionEmail
+  if (kind === 'notice') return noticesInView().map((n) => n.id)
+  if (kind === 'ticket') return tickets.filter((t) => TICKET_VIEWS[ticketView](t, me)).map((t) => ticketKey(t, me))
+  if (kind === 'monitor') return [...monitorData.values()].flatMap((m) => outages(m).map((e) => eventKey(m, e)))
+  return apiLog.filter((l) => l.id && isProblem(l)).map((l) => l.id)
+}
+// Brings every dot, badge and bar up to date in place, so nothing half typed
+// or just being opened is drawn again.
+function paintRead() {
+  const me = myEmail ?? sessionEmail
+  const un = unread(current())
+  const sets = Object.fromEntries(Object.entries(un).map(([k, keys]) => [k, new Set(keys)]))
+  for (const row of document.querySelectorAll('[data-key]')) {
+    const { kind, key } = row.dataset
+    const isUnread = sets[kind].has(key)
+    row.classList.toggle('is-unread', isUnread)
+    const b = row.querySelector('[data-turn]')
+    b.hidden = !marks
+    b.title = isUnread ? 'Mark read' : 'Mark unread'
+    b.setAttribute('aria-label', isUnread ? 'Unread. Mark read' : 'Read. Mark unread')
+    const box = row.querySelector('[data-pick]')
+    if (box) { box.checked = picked[kind].has(key); box.closest('.pick').hidden = !marks }
+  }
+  const badge = (el, n) => { el.hidden = !n; el.textContent = n; el.setAttribute('aria-label', `${n} unread`) }
+  for (const el of document.querySelectorAll('[data-badge]')) badge(el, un[el.dataset.badge].length)
+  for (const el of document.querySelectorAll('[data-badge-tickets]')) badge(el, tickets.filter((t) => TICKET_VIEWS[el.dataset.badgeTickets](t, me) && sets.ticket.has(ticketKey(t, me))).length)
+  for (const el of document.querySelectorAll('[data-badge-notices]')) badge(el, notices.filter((n) => (el.dataset.badgeNotices === 'all' || n.kind === el.dataset.badgeNotices) && sets.notice.has(n.id)).length)
+  for (const el of document.querySelectorAll('[data-badge-monitor]')) {
+    const m = monitorData.get(el.dataset.badgeMonitor)
+    badge(el, m ? outages(m).filter((e) => sets.monitor.has(eventKey(m, e))).length : 0)
+  }
+  for (const bar of document.querySelectorAll('[data-bar]')) {
+    const kind = bar.dataset.bar
+    const keys = inView(kind)
+    const sel = keys.filter((k) => picked[kind].has(k))
+    const left = keys.filter((k) => sets[kind].has(k)).length
+    bar.hidden = !marks || !keys.length
+    const all = bar.querySelector('[data-pick-all]')
+    if (all) { all.checked = sel.length > 0 && sel.length === keys.length; all.indeterminate = sel.length > 0 && sel.length < keys.length }
+    const read = bar.querySelector('[data-mark=read]')
+    read.textContent = sel.length ? `Mark ${sel.length} read` : left ? `Mark ${left > 1 ? 'all ' : ''}${left} read` : 'All read'
+    read.disabled = !sel.length && !left
+    const un1 = bar.querySelector('[data-mark=unread]')
+    if (un1) { un1.hidden = !sel.length; un1.textContent = `Mark ${sel.length} unread` }
+  }
+  drawDashboard()
+}
+// Shown at once and then saved; put back if saving fails. A ticket carries the
+// notifications that announced it along with it.
+async function setRead(kind, keys, read) {
+  if (!marks || !keys.length) return
+  const jobs = [[kind, keys]]
+  if (kind === 'ticket') {
+    const ids = new Set(keys.map((k) => `#ticket-${k.split('/')[0]}`))
+    const told = notices.filter((n) => ids.has(/#ticket-[\w-]+$/.exec(n.url ?? '')?.[0])).map((n) => n.id)
+    if (read && told.length) jobs.push(['notice', told])
+  }
+  for (const [k, items] of jobs) {
+    const changed = items.filter((i) => marks[k].has(i) !== read)
+    if (!changed.length) continue
+    const turn = (on) => { for (const i of changed) on ? marks[k].add(i) : marks[k].delete(i) }
+    turn(read)
+    paintRead()
+    try {
+      await api('PUT', '/api/manage/read', { kind: k, items: changed, read })
+      keepManage('reads', Object.fromEntries(Object.entries(marks).map(([name, set]) => [name, [...set]])))
+    } catch (err) {
+      turn(!read)
+      paintRead()
+      say(`Not saved as ${read ? 'read' : 'unread'}: ${err.message}`, true)
+    }
+  }
+}
+$('[data-view=manage]').addEventListener('click', (e) => {
+  if (e.target.closest('[data-turn]')) {
+    const row = e.target.closest('[data-key]')
+    return setRead(row.dataset.kind, [row.dataset.key], row.classList.contains('is-unread'))
+  }
+  const act = e.target.closest('[data-mark]')
+  if (act) {
+    const kind = act.closest('[data-bar]').dataset.bar
+    const sel = inView(kind).filter((k) => picked[kind].has(k))
+    setRead(kind, sel.length ? sel : inView(kind), act.dataset.mark === 'read')
+    picked[kind].clear()
+    return paintRead()
+  }
+  // Opening a ticket reads it. The click comes before the fold opens.
+  const summary = e.target.closest('details.ticket-fold > summary')
+  if (summary && !summary.parentElement.open) setRead('ticket', [summary.closest('[data-key]').dataset.key], true)
+})
+$('[data-view=manage]').addEventListener('change', (e) => {
+  if (e.target.matches('[data-pick]')) {
+    const { kind, key } = e.target.closest('[data-key]').dataset
+    e.target.checked ? picked[kind].add(key) : picked[kind].delete(key)
+    paintRead()
+  } else if (e.target.matches('[data-pick-all]')) {
+    const kind = e.target.closest('[data-bar]').dataset.bar
+    picked[kind] = new Set(e.target.checked ? inView(kind) : [])
+    paintRead()
+  }
+})
 
 // Everything this login was told by push or email (api/requests.js), and
 // whether the home network is answering now (api/heartbeat.js).
@@ -383,20 +624,14 @@ const NOTICES_SHOWN = 10
 let notices = []
 let noticeView = 'all'
 let noticesAll = false
-async function loadNotices(pending) {
-  try {
-    const r = await pending
-    notices = r.notifications
-    const home = r.home && (r.home.down
-      ? `<span class="is-down">home network silent since ${esc(when(r.home.lastHeard))}</span>`
-      : `home network answering, last heard ${esc(when(r.home.lastHeard))}`)
-    $('#n-count').innerHTML = [notices.length ? `${notices.length} kept` : 'none yet', home].filter(Boolean).join(' · ')
-    renderNotices()
-  } catch (err) {
-    $('#n-count').textContent = ''
-    $('#n-list').innerHTML = `<li class="empty">Notifications could not load: ${esc(err.message)}</li>`
-  }
-  if (location.hash === '#notifications' && !noticesAsked) openNotices()
+function drawNotices(r) {
+  notices = r.notifications
+  home = r.home
+  const state = home && (home.down
+    ? `<span class="is-down">home network silent since ${esc(when(home.lastHeard))}</span>`
+    : `home network answering, last heard ${esc(when(home.lastHeard))}`)
+  $('#n-count').innerHTML = [notices.length ? `${notices.length} kept` : 'none yet', state].filter(Boolean).join(' · ')
+  renderNotices()
 }
 // A home network notification opens /?manage#notifications: once per tap, so a
 // later save, which draws the page again, does not scroll back here.
@@ -408,25 +643,29 @@ function openNotices() {
 }
 // Tapped while this page was already open: only the hash changes.
 window.addEventListener('hashchange', () => {
+  if (location.hash.startsWith('#ticket-')) { ticketAsked = null; return refreshLists().catch((err) => say(err.message, true)) }
   if (location.hash !== '#notifications') return
   openNotices()
-  loadNotices(api('GET', '/api/manage/notifications'))
+  refreshLists().catch((err) => say(err.message, true))
 })
+const noticesInView = () => notices.filter((n) => noticeView === 'all' || n.kind === noticeView)
 function renderNotices() {
-  const list = notices.filter((n) => noticeView === 'all' || n.kind === noticeView)
+  const list = noticesInView()
   const shown = noticesAll ? list : list.slice(0, NOTICES_SHOWN)
   $('#n-list').innerHTML = shown.map((n) => {
     const ticket = /#(ticket-[\w-]+)$/.exec(n.url ?? '')?.[1]
-    return `<li><strong>${esc(n.title)}</strong> <span class="meta">${esc(when(n.created_at))}</span><p>${esc(n.body)}</p>${
-      ticket ? `<button type="button" class="link" data-open-ticket="${esc(ticket)}">Open the ticket</button>` : ''}</li>`
+    return `<li class="readable" data-kind="notice" data-key="${esc(n.id)}">${pick(n.title)}<div><strong>${esc(n.title)}</strong> <span class="meta">${esc(when(n.created_at))}</span><p>${esc(n.body)}</p>${
+      ticket ? `<button type="button" class="link" data-open-ticket="${esc(ticket)}">Open the ticket</button>` : ''}</div>${dot}</li>`
   }).join('') || '<li class="empty">Nothing here yet. Notifications are kept for 180 days from when they are sent.</li>'
   $('#n-more').hidden = shown.length === list.length
   $('#n-more').textContent = `Show ${list.length - shown.length} older`
+  paintRead()
 }
 for (const b of document.querySelectorAll('[data-notices]')) {
   b.addEventListener('click', () => {
     noticeView = b.dataset.notices
     noticesAll = false
+    picked.notice.clear()
     for (const o of document.querySelectorAll('[data-notices]')) o.setAttribute('aria-pressed', String(o === b))
     renderNotices()
   })
@@ -435,12 +674,18 @@ $('#n-more').addEventListener('click', () => { noticesAll = true; renderNotices(
 $('#n-list').addEventListener('click', (e) => {
   const id = e.target.dataset?.openTicket
   if (!id) return
-  const isClosed = tickets.find((t) => `ticket-${t.id}` === id)?.status === 'closed'
-  location.hash = id
-  // The tab that holds it; drawing the list brings it into view.
-  document.querySelector(`[data-tickets="${isClosed ? 'closed' : 'open'}"]`).click()
-  if (!document.getElementById(id)) say('That ticket is no longer listed.')
+  openTicket(id)
 })
+// Shows the tab that holds a ticket ("ticket-<id>"), opens it there and reads it.
+function openTicket(id) {
+  const ticket = tickets.find((t) => `ticket-${t.id}` === id)
+  if (!ticket) return say('That ticket is no longer listed.')
+  if (!TICKET_VIEWS[ticketView](ticket, myEmail ?? sessionEmail)) showTickets(viewOf(ticket))
+  const card = document.getElementById(id)
+  card.querySelector('details.ticket-fold').open = true
+  card.scrollIntoView({ block: 'center' })
+  setRead('ticket', [card.dataset.key], true)
+}
 
 // Tickets (api/requests.js), worked like Azure DevOps items: a state, an
 // operator assigned, and a thread whose comments can tell the requester.
@@ -456,17 +701,16 @@ let ticketView = 'open'
 function renderRequests(list = tickets) {
   tickets = list
   const drafts = [...document.querySelectorAll('#m-requests textarea[name=body]')].map((t) => [t.closest('[data-ticket]').dataset.ticket, t.value])
-  const open = list.filter((r) => r.status !== 'closed')
+  const me = myEmail ?? sessionEmail
+  const open = list.filter(isOpen)
   $('#m-req-count').textContent = open.length ? `${open.filter((r) => r.status === 'new').length} new · ${open.length} open` : 'none open'
-  const shown = ticketView === 'closed' ? list.filter((r) => r.status === 'closed')
-    : ticketView === 'mine' ? open.filter((r) => myEmail && r.assigned_email === myEmail)
-    : open
+  const shown = list.filter((r) => TICKET_VIEWS[ticketView](r, me))
   const ops = state?.operators ?? []
   // Each ticket folds to its title (the request's first line), so the page
   // opens on a list to scan. A re-render keeps open whichever were open.
   const openTickets = new Set([...document.querySelectorAll('#m-requests details.ticket-fold[open]')].map((d) => d.closest('[data-ticket]').dataset.ticket))
   $('#m-requests').innerHTML = shown.map((r) => `
-    <li class="card${r.status === 'closed' ? ' is-done' : ''}" data-ticket="${esc(r.id)}" id="ticket-${esc(r.id)}"><details class="fold ticket-fold"${openTickets.has(String(r.id)) ? ' open' : ''}>
+    <li class="card readable${r.status === 'closed' ? ' is-done' : ''}" data-ticket="${esc(r.id)}" id="ticket-${esc(r.id)}" data-kind="ticket" data-key="${esc(ticketKey(r, me))}">${pick(ticketTitle(r.body))}<details class="fold ticket-fold"${openTickets.has(String(r.id)) ? ' open' : ''}>
       <summary><span class="state is-${esc(r.status)}">${esc(stateLabel(r.status))}</span>
         <span class="ticket-title">${esc(ticketTitle(r.body))}</span>
         <span class="meta">${esc(r.site_name)} · ${esc(new Date(r.created_at).toLocaleDateString())}</span></summary>
@@ -485,17 +729,25 @@ function renderRequests(list = tickets) {
         <div class="row"><label class="check"><input type="checkbox" name="notify" ${r.email ? 'checked' : 'disabled'} /> Tell ${esc(r.email ?? 'the requester')}</label>
           <button type="submit">Comment</button></div>
       </form>
-    </details></li>`).join('') || `<li class="empty">${{ closed: 'No closed tickets.', mine: 'Nothing assigned to you.' }[ticketView] ?? 'No open tickets.'}</li>`
+    </details>${dot}</li>`).join('') || `<li class="empty">${{ closed: 'No closed tickets.', resolved: 'No resolved tickets waiting to be closed.', mine: 'Nothing assigned to you.' }[ticketView] ?? 'No open tickets.'}</li>`
   for (const [id, text] of drafts) {
     const t = document.querySelector(`[data-ticket="${CSS.escape(id)}"] textarea[name=body]`)
     if (t) t.value = text
   }
-  // A notification opens /?manage#ticket-<id>: bring that one into view.
-  const target = location.hash.startsWith('#ticket-') && document.getElementById(location.hash.slice(1))
-  if (target) {
-    target.querySelector('details.ticket-fold').open = true
-    target.scrollIntoView({ block: 'center' })
+  paintRead()
+  // A notification opens /?manage#ticket-<id>: bring that one into view, once.
+  const asked = location.hash.startsWith('#ticket-') ? location.hash.slice(1) : null
+  if (asked && asked !== ticketAsked && list.some((t) => `ticket-${t.id}` === asked)) {
+    ticketAsked = asked
+    openTicket(asked)
   }
+}
+let ticketAsked = null
+function showTickets(view) {
+  ticketView = view
+  picked.ticket.clear()
+  for (const o of document.querySelectorAll('[data-tickets]')) o.setAttribute('aria-pressed', String(o.dataset.tickets === view))
+  renderRequests()
 }
 // A ticket has no title field: its title is the request's first line, cut short.
 function ticketTitle(body) {
@@ -504,34 +756,43 @@ function ticketTitle(body) {
 }
 
 // Uptime monitors (api/monitors.js): what UptimeRobot watches, down ones first.
-async function loadMonitors(pending) {
+async function loadMonitors() {
   try {
-    const r = await (pending ?? api('GET', '/api/manage/monitors'))
-    if (!r.configured) {
-      $('#m-mon-count').textContent = ''
-      $('#m-monitors').innerHTML = `<li><form id="mon-connect" class="card">
-        <label for="mon-key">UptimeRobot Read-Only API Key</label>
-        <input id="mon-key" type="password" autocomplete="off" required placeholder="ur…" />
-        <p class="meta">UptimeRobot → Integrations &amp; API → Main API keys → Read-Only API Key. It is checked, kept by the console API, and never shown again.</p>
-        <div><button type="submit">Connect UptimeRobot</button></div></form></li>`
-      $('#monitors').open = true
-      return
-    }
-    const rank = { down: 0, 'seems down': 1, 'not checked yet': 2, up: 3, paused: 4 }
-    const list = [...r.monitors].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.name.localeCompare(b.name))
-    const down = list.filter((m) => m.status === 'down' || m.status === 'seems down').length
-    $('#m-mon-count').textContent = `${down ? `${down} down · ` : ''}${list.filter((m) => m.status === 'up').length} of ${list.length} up` +
-      (r.stale ? ` · as of ${new Date(r.checkedAt).toLocaleTimeString()}, UptimeRobot not answering` : '')
-    // Folded, always: the count beside the heading says how many are down, and
-    // opening it is the operator's choice (asked 2026-10-03; a long-standing
-    // down monitor kept it open on every visit).
-    monitorData = new Map(list.map((m) => [String(m.id), m]))
-    $('#m-monitors').innerHTML = list.map(monitorRow).join('') +
-      `<li class="meta"><a href="${esc(r.dashboard)}" target="_blank" rel="noopener">Open UptimeRobot</a> · <button type="button" id="mon-disconnect" class="link">Disconnect</button></li>`
+    renderMonitors(await api('GET', '/api/manage/monitors'))
   } catch (err) {
-    $('#m-mon-count').textContent = ''
-    $('#m-monitors').innerHTML = `<li class="empty">Monitors could not load: ${esc(err.message)}</li>`
+    monitorsFailed(err)
   }
+}
+function monitorsFailed(err) {
+  $('#m-mon-count').textContent = ''
+  $('#m-monitors').innerHTML = `<li class="empty">Monitors could not load: ${esc(err.message)}</li>`
+}
+function renderMonitors(r) {
+  if (!r.configured) {
+    monitorData = new Map()
+    $('#m-mon-count').textContent = ''
+    $('#m-monitors').innerHTML = `<li><form id="mon-connect" class="card">
+      <label for="mon-key">UptimeRobot Read-Only API Key</label>
+      <input id="mon-key" type="password" autocomplete="off" required placeholder="ur…" />
+      <p class="meta">UptimeRobot → Integrations &amp; API → Main API keys → Read-Only API Key. It is checked, kept by the console API, and never shown again.</p>
+      <div><button type="submit">Connect UptimeRobot</button></div></form></li>`
+    $('#monitors').open = true
+    return paintRead()
+  }
+  const rank = { down: 0, 'seems down': 1, 'not checked yet': 2, up: 3, paused: 4 }
+  const list = [...r.monitors].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.name.localeCompare(b.name))
+  const down = list.filter((m) => m.status === 'down' || m.status === 'seems down').length
+  $('#m-mon-count').textContent = `${down ? `${down} down · ` : ''}${list.filter((m) => m.status === 'up').length} of ${list.length} up` +
+    (r.stale ? ` · as of ${new Date(r.checkedAt).toLocaleTimeString()}, UptimeRobot not answering` : '')
+  // Folded, always: the count beside the heading says how many are down, and
+  // opening it is the operator's choice (asked 2026-10-03; a long-standing
+  // down monitor kept it open on every visit).
+  const openEvents = [...document.querySelectorAll('#m-monitors details.mon-events[open]')].map((d) => d.dataset.events)
+  monitorData = new Map(list.map((m) => [String(m.id), m]))
+  $('#m-monitors').innerHTML = list.map(monitorRow).join('') +
+    `<li class="meta"><a href="${esc(r.dashboard)}" target="_blank" rel="noopener">Open UptimeRobot</a> · <button type="button" id="mon-disconnect" class="link">Disconnect</button></li>`
+  for (const id of openEvents) $(`#m-monitors [data-events="${CSS.escape(id)}"]`)?.setAttribute('open', '')
+  paintRead()
 }
 
 // One monitor: state as icon and word (never colour alone), a strip of the
@@ -561,15 +822,16 @@ function sparkline(m) {
 function monitorRow(m) {
   const state = m.status.replace(/ /g, '-')
   const paused = m.status === 'paused'
+  const news = new Set(outages(m)) // the events that can be unread
   return `<li class="monitor is-${esc(state)}">
     <div class="mon-name"><span class="mon-state" aria-hidden="true">${STATE_ICON[m.status] ?? '?'}</span>
       <span><strong>${esc(m.name)}</strong><br><span class="meta">${esc(m.status)}${paused ? '' : ` · ${esc(pct(m.uptimeMonth))} over 30 days`}</span></span></div>
     <div class="mon-days" data-mon="${esc(m.id)}" role="list" aria-label="Uptime per day, last 30 days">${(m.days ?? []).map((d, i) =>
       `<i role="listitem" class="is-${paused ? 'none' : dayClass(d.uptime)}" data-day="${i}" aria-label="${esc(d.date)}: ${esc(pct(d.uptime))}"></i>`).join('')}</div>
     <div class="mon-rt">${sparkline(m)}<span class="meta">${m.responseAvg != null ? `avg ${esc(Math.round(m.responseAvg))} ms` : ''}</span></div>
-    ${m.events?.length ? `<details class="mon-events"><summary>Events (${m.events.length})</summary><ul>${m.events.map((e) =>
-      `<li class="ev is-${esc(e.type)}"><span aria-hidden="true">${EVENT_ICON[e.type] ?? '•'}</span> <strong>${esc(e.type[0].toUpperCase() + e.type.slice(1))}</strong>
-        <span class="meta">${esc(when(e.at))}${e.seconds ? ` · lasted ${esc(since(e.seconds))}` : ''}${e.reason ? ` · ${esc(e.reason)}` : ''}</span></li>`).join('')}</ul></details>` : ''}
+    ${m.events?.length ? `<details class="mon-events" data-events="${esc(m.id)}"><summary>Events (${m.events.length}) <span class="badge" data-badge-monitor="${esc(m.id)}" hidden></span></summary><ul>${m.events.map((e) =>
+      `<li class="ev is-${esc(e.type)}"${news.has(e) ? ` data-kind="monitor" data-key="${esc(eventKey(m, e))}"` : ''}><span aria-hidden="true">${EVENT_ICON[e.type] ?? '•'}</span> <strong>${esc(e.type[0].toUpperCase() + e.type.slice(1))}</strong>
+        <span class="meta">${esc(when(e.at))}${e.seconds ? ` · lasted ${esc(since(e.seconds))}` : ''}${e.reason ? ` · ${esc(e.reason)}` : ''}</span>${news.has(e) ? dot : ''}</li>`).join('')}</ul></details>` : ''}
   </li>`
 }
 
@@ -718,26 +980,33 @@ $('#u-body').addEventListener('submit', (e) => {
   })(e)
 })
 
-// This API's own log (api/logs.js), read when opened: last 24 hours, newest first.
+// This API's own log (api/logs.js): last 24 hours, newest first.
 let apiLog = []
 function renderLog() {
   const errorsOnly = $('#log-errors').checked
   const lines = errorsOnly ? apiLog.filter((l) => l.level !== 'INFO' && l.level !== 'DEBUG') : apiLog
-  $('#log-lines').innerHTML = lines.map((l) => `<li class="log is-${esc(l.level.toLowerCase())}"><span class="meta">${esc(when(l.at))}</span> <strong>${esc(l.level)}</strong> <code>${esc(l.text)}</code></li>`).join('')
+  $('#log-lines').innerHTML = lines.map((l) => {
+    const text = `<span class="meta">${esc(when(l.at))}</span> <strong>${esc(l.level)}</strong> <code>${esc(l.text)}</code>`
+    return l.id && isProblem(l)
+      ? `<li class="log readable is-${esc(l.level.toLowerCase())}" data-kind="log" data-key="${esc(l.id)}">${pick(`${l.level} at ${when(l.at)}`)}<div>${text}</div>${dot}</li>`
+      : `<li class="log is-${esc(l.level.toLowerCase())}">${text}</li>`
+  }).join('')
     || `<li class="empty">${errorsOnly ? 'No errors or warnings' : 'Nothing logged'} in the last 24 hours.</li>`
+  paintRead()
+}
+function drawLog(r) {
+  apiLog = r.lines
+  $('#log-count').textContent = `(${r.lines.filter((l) => l.level === 'ERROR' || l.level === 'FATAL').length} errors)`
+  renderLog()
 }
 async function loadLog() {
   $('#log-lines').innerHTML = '<li class="empty">Loading…</li>'
   try {
-    const r = await api('GET', '/api/manage/logs')
-    apiLog = r.lines
-    $('#log-count').textContent = `(${r.lines.filter((l) => l.level === 'ERROR' || l.level === 'FATAL').length} errors)`
-    renderLog()
+    drawLog(await api('GET', '/api/manage/logs'))
   } catch (err) {
     $('#log-lines').innerHTML = `<li class="empty">${esc(err.message)}</li>`
   }
 }
-$('#api-log').addEventListener('toggle', () => { if ($('#api-log').open) loadLog() })
 $('#log-refresh').addEventListener('click', loadLog)
 $('#log-errors').addEventListener('change', renderLog)
 
@@ -893,7 +1162,7 @@ $('#sites').addEventListener('toggle', (e) => {
 }, true)
 
 $('#manage-open').addEventListener('click', run(loadManage))
-$('#manage-back').addEventListener('click', run(async () => { say(''); history.replaceState({}, '', '/'); await loadSites() }))
+$('#manage-back').addEventListener('click', run(async () => { say(''); history.replaceState({}, '', '/?sites'); await loadSites() }))
 
 $('#m-update-all').addEventListener('click', run(async (e) => {
   const version = e.target.closest('#update-all')?.dataset.version
@@ -995,9 +1264,7 @@ $('#m-monitors').addEventListener('click', async (e) => {
 })
 for (const b of document.querySelectorAll('[data-tickets]')) {
   b.addEventListener('click', () => {
-    ticketView = b.dataset.tickets
-    for (const o of document.querySelectorAll('[data-tickets]')) o.setAttribute('aria-pressed', String(o === b))
-    renderRequests()
+    showTickets(b.dataset.tickets)
   })
 }
 
@@ -1014,8 +1281,8 @@ $('#request-form').addEventListener('submit', run(async () => {
 // added to the Home Screen and opened from there (iOS 16.4+).
 const pushable = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 const toKey = (b64) => Uint8Array.from(atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
-// Opening the admin page reads every notification: clear the tray and the
-// badge on the app icon (sw.js sets it).
+// Opening the admin page clears the device's tray and the badge on the app icon
+// (sw.js sets it). What is unread on the page is separate (setRead).
 async function markRead() {
   if (document.visibilityState !== 'visible') return
   try {
@@ -1029,11 +1296,25 @@ if ('serviceWorker' in navigator) {
   document.addEventListener('visibilitychange', markRead)
 }
 
+// An iPhone or iPad not running the installed app. An iPad calls itself a Mac.
+const onIos = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches
+const HINT_CLOSED = 'eotm:install-hint-closed'
+function installHint() {
+  let closed = false
+  try { closed = Boolean(localStorage.getItem(HINT_CLOSED)) } catch { /* private mode */ }
+  $('#install-hint').hidden = !onIos || installed || closed
+}
+$('#install-close').addEventListener('click', () => {
+  try { localStorage.setItem(HINT_CLOSED, '1') } catch { /* private mode */ }
+  $('#install-hint').hidden = true
+})
+
 async function pushStatus() {
   if (!pushable) {
     $('#push-on').hidden = true
-    $('#push-note').textContent = /iPhone|iPad/.test(navigator.userAgent)
-      ? 'To get notifications on this iPhone or iPad: Share → Add to Home Screen, then open Edge of the Map from the Home Screen and come back here.'
+    $('#push-note').textContent = onIos
+      ? 'To get notifications on this iPhone or iPad: Share → Add to Home Screen, then open Admin Console from the Home Screen, sign in there and come back here.'
       : 'This browser cannot show notifications.'
     return
   }
@@ -1073,7 +1354,7 @@ $('#push-test-ticket').addEventListener('click', run(async () => {
 async function mePushStatus() {
   if (!pushable) {
     $('#me-push-on').hidden = true
-    $('#me-push-note').textContent = /iPhone|iPad/.test(navigator.userAgent)
+    $('#me-push-note').textContent = onIos
       ? 'To be told on this iPhone or iPad: Share → Add to Home Screen, then open it from the Home Screen.'
       : ''
     return

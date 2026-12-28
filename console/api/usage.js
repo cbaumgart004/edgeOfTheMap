@@ -231,5 +231,12 @@ export function createUsage(deps) {
     return { breaches: breaches.map((b) => b.text), emailed: emailed ? due.map((b) => b.key) : [], problems }
   }
 
-  return { report, saveSettings, check }
+  // What the last hourly check found, for the dashboard: one S3 read, where
+  // report() asks CloudWatch, Amplify, Neon's API and Cost Explorer.
+  async function lastCheck() {
+    const s = await deps.store.read(STATE_KEY)
+    return s ? { at: s.at, breaches: s.breaches ?? [], problems: s.problems ?? [] } : null
+  }
+
+  return { report, saveSettings, check, lastCheck }
 }

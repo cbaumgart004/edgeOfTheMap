@@ -282,7 +282,8 @@
     /* Past notifications: a line each, the newest first. */
     #notifications { margin: 16px 0; }
     #notifications[open] > summary { margin-bottom: 10px; }
-    #n-list li { display: block; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; }
+    #n-list li:not(.readable) { display: block; }
+    #n-list li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; }
     #n-list p { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
     #n-count .is-down { color: var(--danger); font-weight: 600; }
     /* Tickets, worked like Azure DevOps items: a state chip, assignee, and a thread. */
@@ -374,6 +375,62 @@
     .log code { font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
     .log.is-error strong, .log.is-fatal strong { color: var(--danger); }
     #mine-list { margin-top: 10px; }
+    /* The dashboard: what needs attention, then a figure for each part of the page.
+       Status is an icon and a word, never colour alone. */
+    /* A small masthead here, so what matters is on the first screen. */
+    main.is-wide .brand { padding: 8px 16px; margin-bottom: 12px; }
+    main.is-wide .brand img { width: 120px; }
+    main.is-wide .brand .rune-rule, main.is-wide > .sub { display: none; }
+    main.is-wide > h1 { font-size: 22px; }
+    #dash { display: grid; gap: 12px; margin-top: 8px; }
+    .d-top { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
+    .d-top h2 { margin: 0; font-size: 26px; font-weight: 600; }
+    #d-head.is-critical { color: var(--danger); text-shadow: none; }
+    #d-list { gap: 8px; }
+    #d-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 10px 12px;
+      border: 1px solid var(--line); border-left: 4px solid var(--warning); border-radius: 8px; background: var(--bg); font-size: 14px; }
+    #d-list li.is-critical { border-color: var(--critical); }
+    .d-icon, .tile-mark { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 700 11px/1 system-ui, sans-serif; background: var(--warning); color: #191510; }
+    .is-critical .d-icon, .is-critical .tile-mark { background: var(--critical); color: #fff; }
+    .is-good .tile-mark { background: var(--good); color: #fff; }
+    .d-text { overflow-wrap: anywhere; }
+    .d-text strong, .d-text .meta { display: block; }
+    .d-do { display: flex; gap: 14px; }
+    #d-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+    button.tile { display: grid; gap: 2px; align-content: start; justify-items: start; text-align: left; padding: 10px 12px; min-height: 92px;
+      border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-weight: 400; }
+    button.tile:hover { border-color: var(--accent); }
+    button.tile.is-critical { border-color: var(--critical); }
+    .tile-name { font-size: 13px; font-weight: 600; }
+    .tile strong { display: flex; align-items: center; gap: 8px; font-size: 22px; line-height: 1.3; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    #install-hint ol { margin: 6px 0 8px; padding-left: 20px; }
+    /* Unread: a count beside each heading, and a dot on each row that turns it over. */
+    .badge { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--accent-ink);
+      font: 700 12px/20px system-ui, sans-serif; text-align: center; vertical-align: middle; text-shadow: none; letter-spacing: 0; }
+    .tabs button[aria-pressed="true"] .badge { background: var(--accent-ink); color: var(--accent); }
+    [hidden] { display: none !important; }
+    .bar { display: flex; gap: 6px 18px; align-items: center; flex-wrap: wrap; min-height: 36px; margin-bottom: 8px; font-size: 14px; }
+    .bar label.check { display: inline-flex; gap: 8px; align-items: center; margin: 0; font-weight: 500; }
+    .bar button:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+    .bar input, .pick input { width: 18px; min-height: 18px; margin: 0; }
+    .readable { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 12px; align-items: start; }
+    .pick { margin: 0; padding: 3px 0; }
+    button.dot-btn { min-height: 0; width: 32px; height: 32px; margin: -4px -6px -4px 0; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+    .dot-btn::before { content: ''; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--muted); opacity: .55; }
+    .dot-btn:hover::before { opacity: 1; border-color: var(--accent); }
+    .is-unread > .dot-btn::before { background: var(--accent); border-color: var(--accent); opacity: 1; }
+    .is-unread .ticket-title, #n-list .is-unread strong { font-weight: 700; }
+    #n-list li:not(.is-unread) strong { font-weight: 500; }
+    #n-list .is-unread, .card.is-unread { border-left: 3px solid var(--accent); }
+    .ev[data-key] { display: flex; gap: 6px; align-items: center; }
+    .ev[data-key] .dot-btn { margin-left: auto; }
+    @media (max-width: 560px) {
+      #d-list li { grid-template-columns: 24px minmax(0, 1fr); }
+      .d-do { grid-column: 2; }
+      #d-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .readable { gap: 0 8px; }
+    }
   </style>
 </head>
 <body>
@@ -476,12 +533,36 @@
 
     <section data-view="manage" hidden>
       <div class="row" style="margin-top:0"><button type="button" id="manage-back" class="link">← Your sites</button></div>
+      <!-- What needs attention, before anything else (drawDashboard in src/dashboard.js). -->
+      <section id="dash" aria-label="Dashboard">
+        <div class="d-top"><h2 id="d-head" role="status">Checking…</h2>
+          <span class="meta"><span id="d-at"></span> <button type="button" id="d-refresh" class="link">Refresh</button></span></div>
+        <ul id="d-list"></ul>
+        <div id="d-tiles"></div>
+        <div id="install-hint" class="note" hidden>
+          <strong>Install this on your iPhone or iPad</strong>
+          <ol>
+            <li>Open this page in Safari.</li>
+            <li>Tap Share. If you don’t see it, tap ••• first.</li>
+            <li>Scroll down and tap Add to Home Screen. If it isn’t there, tap View More.</li>
+            <li>Leave Open as Web App on if it is offered, and tap Add.</li>
+            <li>Open Admin Console from the Home Screen and sign in again: the app keeps its own sign-in.</li>
+            <li>Open Notifications below and turn them on.</li>
+          </ol>
+          <button type="button" id="install-close" class="link">Don’t show this again</button>
+        </div>
+      </section>
       <details id="notifications" class="fold">
-        <summary><h2>Notifications <span id="n-count" class="meta"></span></h2></summary>
+        <summary><h2>Notifications <span class="badge" data-badge="notice" hidden></span> <span id="n-count" class="meta"></span></h2></summary>
         <div class="tabs" role="group" aria-label="Show notifications">
-          <button type="button" data-notices="all" aria-pressed="true">All</button>
-          <button type="button" data-notices="home" aria-pressed="false">Home network</button>
-          <button type="button" data-notices="ticket" aria-pressed="false">Tickets</button>
+          <button type="button" data-notices="all" aria-pressed="true">All <span class="badge" data-badge-notices="all" hidden></span></button>
+          <button type="button" data-notices="home" aria-pressed="false">Home network <span class="badge" data-badge-notices="home" hidden></span></button>
+          <button type="button" data-notices="ticket" aria-pressed="false">Tickets <span class="badge" data-badge-notices="ticket" hidden></span></button>
+        </div>
+        <div class="bar" data-bar="notice" hidden>
+          <label class="check"><input type="checkbox" data-pick-all /> Select all</label>
+          <button type="button" class="link" data-mark="read"></button>
+          <button type="button" class="link" data-mark="unread" hidden></button>
         </div>
         <ul id="n-list"></ul>
         <p class="row"><button type="button" id="n-more" class="link" hidden></button></p>
@@ -492,15 +573,23 @@
         </div>
         <p id="push-note" class="meta"></p>
       </details>
-      <h2>Tickets <span id="m-req-count" class="meta"></span></h2>
+      <h2 id="tickets">Tickets <span class="badge" data-badge="ticket" hidden></span> <span id="m-req-count" class="meta"></span></h2>
       <div class="tabs" role="group" aria-label="Show tickets">
-        <button type="button" data-tickets="open" aria-pressed="true">Open</button>
-        <button type="button" data-tickets="mine" aria-pressed="false">Assigned to me</button>
-        <button type="button" data-tickets="closed" aria-pressed="false">Closed</button>
+        <button type="button" data-tickets="open" aria-pressed="true">Open <span class="badge" data-badge-tickets="open" hidden></span></button>
+        <button type="button" data-tickets="mine" aria-pressed="false">Assigned to me <span class="badge" data-badge-tickets="mine" hidden></span></button>
+        <button type="button" data-tickets="resolved" aria-pressed="false">Resolved <span class="badge" data-badge-tickets="resolved" hidden></span></button>
+        <button type="button" data-tickets="closed" aria-pressed="false">Closed <span class="badge" data-badge-tickets="closed" hidden></span></button>
+      </div>
+      <div class="bar" data-bar="ticket" hidden>
+        <label class="check"><input type="checkbox" data-pick-all /> Select all</label>
+        <button type="button" class="link" data-mark="read"></button>
+        <button type="button" class="link" data-mark="unread" hidden></button>
       </div>
       <ul id="m-requests"></ul>
       <details id="monitors" class="fold">
-        <summary><h2>Monitors <span id="m-mon-count" class="meta"></span></h2></summary>
+        <summary><h2>Monitors <span class="badge" data-badge="monitor" hidden></span> <span id="m-mon-count" class="meta"></span></h2></summary>
+        <div class="bar" data-bar="monitor" hidden><span class="meta">Outages, last 30 days</span>
+          <button type="button" class="link" data-mark="read"></button></div>
         <ul id="m-monitors" class="monitors"></ul>
       </details>
       <details id="usage" class="fold">
@@ -508,9 +597,14 @@
         <div id="u-body" class="usage"></div>
       </details>
       <details id="api-log" class="card log-card">
-        <summary>API log, last 24 hours <span id="log-count" class="meta"></span></summary>
+        <summary>API log, last 24 hours <span class="badge" data-badge="log" hidden></span> <span id="log-count" class="meta"></span></summary>
         <div class="row" style="margin-top:8px"><label class="check"><input type="checkbox" id="log-errors" checked /> Errors and warnings only</label>
           <button type="button" id="log-refresh" class="link">Refresh</button></div>
+        <div class="bar" data-bar="log" hidden>
+          <label class="check"><input type="checkbox" data-pick-all /> Select all</label>
+          <button type="button" class="link" data-mark="read"></button>
+          <button type="button" class="link" data-mark="unread" hidden></button>
+        </div>
         <ul id="log-lines" class="log-lines"></ul>
       </details>
       <h2>Sites</h2>

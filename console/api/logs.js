@@ -5,6 +5,7 @@
 // log group, granted to its execution role; without it the panel says so.
 //
 // deps: filterLogEvents({ logGroupName, startTime, nextToken, limit }) -> { events, nextToken }
+//         each event's eventId names its line, for marking it read (reads.js)
 //       logGroup: '/aws/lambda/<function name>'
 
 import { ServiceError } from '../core/service.js'
@@ -37,7 +38,7 @@ export function createLogs(deps) {
       .filter((e) => !BOOKKEEPING.test(e.message))
       .map((e) => {
         const m = PREFIX.exec(e.message)
-        return { at: e.timestamp, level: m ? m[1] : 'INFO', text: (m ? e.message.slice(m[0].length) : e.message).trim() }
+        return { id: e.eventId, at: e.timestamp, level: m ? m[1] : 'INFO', text: (m ? e.message.slice(m[0].length) : e.message).trim() }
       })
       .filter((l) => !errorsOnly || l.level === 'ERROR' || l.level === 'WARN' || l.level === 'FATAL')
     return { group: deps.logGroup, hours: span, truncated: Boolean(nextToken), lines: parsed.slice(-200).reverse() }
