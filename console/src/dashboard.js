@@ -1008,6 +1008,79 @@ $('#u-body').addEventListener('submit', (e) => {
   })(e)
 })
 
+// Media: the operator's home media server, read straight from its own read-only
+// endpoint (GET /api/media/storage), which only answers this origin and is
+// reachable only from devices on the operator's tailnet. Its address is kept in
+// this browser, not in the repo. Read when opened, then every 30 s while open.
+// Each panel is one <section> in #md-body; storage is the first.
+const MEDIA_API = 'eotm:media-api'
+const mediaBase = () => { try { return localStorage.getItem(MEDIA_API) || '' } catch { return '' } }
+const bytes = (n) => {
+  if (n == null) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0; let v = n
+  while (v >= 1000 && i < units.length - 1) { v /= 1000; i++ }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`
+}
+const ago = (s) => (s == null ? '' : s < 90 ? `${Math.max(0, Math.round(s))} s ago` : `${Math.round(s / 60)} min ago`)
+// One figure: label, big value, a note, and a fill bar when there is a share.
+function mediaFigure({ label, value, note, share, warnAt = 0.85, overAt = 0.95, part }) {
+  const level = part && !part.ok ? 'is-warn' : share == null ? '' : share >= overAt ? 'is-over' : share >= warnAt ? 'is-warn' : ''
+  return `<div class="${level}"><span class="meta">${esc(label)}</span><strong>${esc(value)}</strong>
+    <span class="meta">${esc(note)}${part && !part.ok ? ` · stale: ${esc(part.error ?? 'unreadable')}` : ''}</span>
+    ${share == null ? '' : `<span class="fill" role="img" aria-label="${esc(Math.round(share * 100))}% used"><i style="width:${(Math.min(1, share) * 100).toFixed(1)}%"></i></span>`}</div>`
+}
+function renderMediaStorage(r) {
+  const d = r.drive; const s = r.seedbox; const q = r.queue; const b = r.recycle
+  const age = (p) => (p?.updated ? ago(r.now - p.updated) : '')
+  const fig = []
+  if (d) fig.push(mediaFigure({ label: 'Media drive free', value: bytes(d.free), part: d, share: d.used / d.total,
+    note: `${bytes(d.used)} used of ${bytes(d.total)} · ${age(d)}` }))
+  if (s) fig.push(mediaFigure({ label: 'Seedbox quota free', value: bytes(s.free), part: s, share: s.used / s.limit,
+    note: `${bytes(s.used)} used of ${bytes(s.limit)}${s.qbittorrent != null ? ` · downloads ${bytes(s.qbittorrent)}` : ''} · ${age(s)}` }))
+  if (q) fig.push(mediaFigure({ label: 'Left to download', value: bytes(q.left), part: q,
+    note: `${q.torrents ?? 0} torrents: ${q.downloading ?? 0} downloading, ${q.queued ?? 0} waiting${q.queued ? ' (size not known yet)' : ''}, ${q.importing ?? 0} to import · ${age(q)}` }))
+  if (b) fig.push(mediaFigure({ label: 'Recycle bin', value: bytes(b.size), part: b, note: `${b.path} · ${age(b)}` }))
+  const apps = Object.entries(q?.apps ?? {})
+  $('#md-storage').innerHTML = `<h3>Storage</h3><div class="figures">${fig.join('')}</div>
+    ${apps.length ? `<ul>${apps.map(([name, a]) => `<li><span>${esc(name[0].toUpperCase() + name.slice(1))} queue</span><span>${a.error
+      ? `not reachable (${esc(a.error)})` : `${esc(a.items)} items in ${esc(a.torrents)} torrents · ${esc(bytes(a.left))} left of ${esc(bytes(a.size))}`}</span></li>`).join('')}</ul>` : ''}`
+  $('#md-sum').textContent = [d && `${bytes(d.free)} free`, s && `seedbox ${Math.round((s.used / s.limit) * 100)}%`, q && `${bytes(q.left)} to download`].filter(Boolean).join(' · ')
+}
+let mediaTimer = null
+async function loadMedia() {
+  const base = mediaBase()
+  $('#md-api').value = base
+  if (!base) {
+    $('#md-storage').innerHTML = '<p class="empty">Give the media server’s address below; it is kept in this browser only.</p>'
+    $('#md-sum').textContent = ''
+    return
+  }
+  if (!$('#md-storage').innerHTML) $('#md-storage').innerHTML = '<p class="empty">Loading…</p>'
+  try {
+    const res = await fetch(`${base.replace(/\/+$/, '')}/api/media/storage`, { cache: 'no-store' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    renderMediaStorage(await res.json())
+  } catch (err) {
+    $('#md-storage').innerHTML = `<p class="empty">The media server did not answer (${esc(err.message)}). It is reachable only from a device on the tailnet.</p>`
+    $('#md-sum').textContent = 'not reachable'
+  }
+}
+$('#media').addEventListener('toggle', () => {
+  clearInterval(mediaTimer)
+  if (!$('#media').open) return
+  loadMedia()
+  mediaTimer = setInterval(() => { if (!document.hidden) loadMedia() }, 30_000)
+})
+$('#md-refresh').addEventListener('click', () => loadMedia())
+$('#md-form').addEventListener('submit', (e) => {
+  e.preventDefault()
+  const v = $('#md-api').value.trim()
+  try { v ? localStorage.setItem(MEDIA_API, v) : localStorage.removeItem(MEDIA_API) } catch { /* private mode */ }
+  $('#md-storage').innerHTML = ''
+  loadMedia()
+})
+
 // This API's own log (api/logs.js): last 24 hours, newest first.
 let apiLog = []
 function renderLog() {

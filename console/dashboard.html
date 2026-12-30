@@ -260,6 +260,17 @@
     #monitors { margin: 24px 0 8px; }
     #usage { margin: 8px 0; }
     #usage[open] > summary { margin-bottom: 12px; }
+    /* Media: the home media server's storage, as figures with a fill bar each. */
+    #media { margin: 8px 0; }
+    #media[open] > summary { margin-bottom: 12px; }
+    .media .figures div.is-warn { border-color: var(--warning); }
+    .media .fill { height: 6px; margin-top: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+    .media .fill i { display: block; height: 100%; background: var(--accent); }
+    .media .is-warn .fill i { background: var(--warning); }
+    .media .is-over .fill i { background: var(--critical); }
+    .media-addr { flex-wrap: wrap; align-items: center; gap: 8px; }
+    .media-addr label { margin: 0; font-weight: 400; }
+    .media-addr input { flex: 1; min-width: 220px; }
     /* Usage & cost (api/usage.js): figures, the API's hourly requests against
        the alert line, then the breakdowns and the thresholds. */
     .usage { display: grid; gap: 14px; }
@@ -598,6 +609,21 @@
       <details id="usage" class="fold">
         <summary><h2>Usage &amp; cost <span id="u-sum" class="meta"></span></h2></summary>
         <div id="u-body" class="usage"></div>
+      </details>
+      <!-- Home media server (src/dashboard.js, "Media"): read in the browser from a
+           read-only endpoint on the operator's tailnet, not through this site's API.
+           One panel per <section>; storage first, more panels go after it. -->
+      <details id="media" class="fold">
+        <summary><h2>Media <span id="md-sum" class="meta"></span></h2></summary>
+        <div id="md-body" class="usage media">
+          <section id="md-storage"></section>
+          <form id="md-form" class="row media-addr">
+            <label for="md-api" class="meta">Media server</label>
+            <input id="md-api" type="url" placeholder="https://your-server.ts.net:8443" autocomplete="off" />
+            <button type="submit" class="link">Save</button>
+            <button type="button" id="md-refresh" class="link">Refresh</button>
+          </form>
+        </div>
       </details>
       <details id="api-log" class="card log-card">
         <summary>API log, last 24 hours <span class="badge" data-badge="log" hidden></span> <span id="log-count" class="meta"></span></summary>
