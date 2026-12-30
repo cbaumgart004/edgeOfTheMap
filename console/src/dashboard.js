@@ -1050,7 +1050,9 @@ function renderMediaStorage(r) {
 let mediaTimer = null
 async function loadMedia() {
   const base = mediaBase()
-  $('#md-api').value = base
+  if (document.activeElement !== $('#md-api')) $('#md-api').value = base
+  $('#md-saved').hidden = !base
+  $('#md-saved').textContent = base ? `Saved: ${base}` : ''
   if (!base) {
     $('#md-storage').innerHTML = '<p class="empty">Give the media server’s address below; it is kept in this browser only.</p>'
     $('#md-sum').textContent = ''

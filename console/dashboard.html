@@ -268,9 +268,13 @@
     .media .fill i { display: block; height: 100%; background: var(--accent); }
     .media .is-warn .fill i { background: var(--warning); }
     .media .is-over .fill i { background: var(--critical); }
-    .media-addr { flex-wrap: wrap; align-items: center; gap: 8px; }
+    /* The address form stacks: label, a full-width field, then the buttons, so a
+       long tailnet address fits on a phone; the saved one is shown whole below. */
+    .media-addr { display: grid; gap: 6px; margin-top: 0; }
     .media-addr label { margin: 0; font-weight: 400; }
-    .media-addr input { flex: 1; min-width: 220px; }
+    .media-addr input { width: 100%; min-width: 0; }
+    .media-addr .actions { display: flex; justify-content: space-between; gap: 12px; }
+    .media-addr .saved { overflow-wrap: anywhere; word-break: break-all; }
     /* Usage & cost (api/usage.js): figures, the API's hourly requests against
        the alert line, then the breakdowns and the thresholds. */
     .usage { display: grid; gap: 14px; }
@@ -619,9 +623,10 @@
           <section id="md-storage"></section>
           <form id="md-form" class="row media-addr">
             <label for="md-api" class="meta">Media server</label>
-            <input id="md-api" type="url" placeholder="https://your-server.ts.net:8443" autocomplete="off" />
-            <button type="submit" class="link">Save</button>
-            <button type="button" id="md-refresh" class="link">Refresh</button>
+            <input id="md-api" type="url" inputmode="url" placeholder="https://your-server.ts.net:8443" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+            <span id="md-saved" class="meta saved" hidden></span>
+            <span class="actions"><button type="submit" class="link">Save</button>
+            <button type="button" id="md-refresh" class="link">Refresh</button></span>
           </form>
         </div>
       </details>
